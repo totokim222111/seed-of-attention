@@ -5219,6 +5219,7 @@ export class GameV2 {
   /** Cleanly exit ANY mode (including Running Trial, Handover, Drill, or Boss Rematch) back to Main Title! */
   public exitToMainMenu(): void {
     this.cancelBossRematchIfActive();
+    this.audio.stopBgm(0.2);
     this.trialMode = 'none';
     this.trialStage = null;
     this.unknownBoss = null;
@@ -5226,7 +5227,11 @@ export class GameV2 {
     this.ai.visual.isAutonomyActive = false;
     this.trialReturnPos = null;
     this.persistNow();
-    void this.ai.persistToIndexedDB();
+    if (this.ai.isSpectatingSharedBrain) {
+      void this.ai.restorePersonalBrainIfSpectating();
+    } else {
+      void this.ai.persistToIndexedDB();
+    }
     this.inGame = false;
     this.paused = false;
     this.callbacks.onReturnTitle();
@@ -5277,6 +5282,9 @@ export class GameV2 {
   }
 
   public exitGraduationTrialToShrine(): void {
+    if (this.ai.isSpectatingSharedBrain) {
+      void this.ai.restorePersonalBrainIfSpectating();
+    }
     this.trialMode = 'none';
     this.trialStage = null;
     this.unknownBoss = null;

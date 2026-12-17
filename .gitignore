@@ -8,3 +8,8 @@ audio_renders/*.wav
 audio_renders/*.log
 .DS_Store
 .tmp_test_build/
+wrangler.toml
+.wrangler/
+.env
+.env.*
+HANDOFF_CROSS_VERIFY.md

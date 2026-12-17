@@ -12,6 +12,9 @@ import { OBS_DIM, ACT_DIM } from './observation';
 
 export const BRAIN_MAGIC = 'SEEDBRN1';
 export const BRAIN_FORMAT_VERSION = 1;
+export const BRAIN_FORMAT_Q16_VERSION = 2;
+const MAX_BRAIN_FILE_BYTES = 720_000;
+const MAX_BRAIN_HEADER_BYTES = 65_536;
 const IDB_NAME = 'seed_jepa_brain_db_v1';
 const IDB_STORE = 'brains';
 const IDB_KEY = 'active_seed_brain_v14_2_blank';
@@ -37,13 +40,14 @@ export interface BrainFileMetadata {
   layerShapes: [number, number][];
   totalFloats: number;
   checksumHex: string;
+  /** Per-layer symmetric quantization scales when formatVersion === 2 (Int16 wire format) */
+  q16Scales?: number[];
   metrics: BrainMetrics;
   trialRecord: GraduationTrialRecord;
 }
 
-/** Deterministic 64-bit hex integrity checksum (works synchronously in both Browser & Node!) */
-export function computeFloatChecksumHex(data: Float32Array): string {
-  const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+/** Deterministic 64-bit hex integrity checksum over arbitrary byte payload (works in Browser & Node!) */
+export function computeBytesChecksumHex(bytes: Uint8Array): string {
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   for (let i = 0; i < bytes.length; i++) {
@@ -54,6 +58,11 @@ export function computeFloatChecksumHex(data: Float32Array): string {
     h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
   }
   return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+/** Deterministic 64-bit hex integrity checksum (works synchronously in both Browser & Node!) */
+export function computeFloatChecksumHex(data: Float32Array): string {
+  return computeBytesChecksumHex(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
 }
 
 export function packBrainWeights(brain: SeedJepaBrain): { flat: Float32Array; shapes: [number, number][] } {
@@ -99,27 +108,61 @@ export function unpackBrainWeights(brain: SeedJepaBrain, flat: Float32Array): vo
 export function exportBrainBinary(
   brain: SeedJepaBrain,
   trialRecord: GraduationTrialRecord,
-  seedLabel = 'SEED_0001'
+  seedLabel = 'SEED_0001',
+  format: 'f32' | 'q16' = 'f32'
 ): Uint8Array {
   const { flat, shapes } = packBrainWeights(brain);
-  const checksumHex = computeFloatChecksumHex(flat);
+  let weightBytes: Uint8Array;
+  let checksumHex: string;
+  let formatVersion = BRAIN_FORMAT_VERSION;
+  let q16Scales: number[] | undefined;
+
+  if (format === 'q16') {
+    formatVersion = BRAIN_FORMAT_Q16_VERSION;
+    q16Scales = [];
+    const q16 = new Int16Array(flat.length);
+    let off = 0;
+    for (const l of brain.allStoredLayers) {
+      const len = l.w.length + l.b.length;
+      let maxAbs = 1e-6;
+      for (let i = 0; i < len; i++) {
+        const a = Math.abs(flat[off + i]);
+        if (Number.isFinite(a) && a > maxAbs) maxAbs = a;
+      }
+      const scale = maxAbs / 32767;
+      q16Scales.push(scale);
+      const inv = 1 / scale;
+      for (let i = 0; i < len; i++) {
+        const v = flat[off + i];
+        const q = Number.isFinite(v) ? Math.round(v * inv) : 0;
+        q16[off + i] = Math.max(-32767, Math.min(32767, q));
+      }
+      off += len;
+    }
+    weightBytes = new Uint8Array(q16.buffer, q16.byteOffset, q16.byteLength);
+    checksumHex = computeBytesChecksumHex(weightBytes);
+  } else {
+    weightBytes = new Uint8Array(flat.buffer, flat.byteOffset, flat.byteLength);
+    checksumHex = computeFloatChecksumHex(flat);
+  }
+
   const meta: BrainFileMetadata = {
     magic: BRAIN_MAGIC,
-    formatVersion: BRAIN_FORMAT_VERSION,
+    formatVersion,
     archVersion: MODEL_ARCH_VERSION,
     obsDim: OBS_DIM,
     actDim: ACT_DIM,
     createdAtIso: new Date().toISOString(),
-    seedLabel,
+    seedLabel: String(seedLabel).slice(0, 32),
     layerShapes: shapes,
     totalFloats: flat.length,
     checksumHex,
+    ...(q16Scales ? { q16Scales } : {}),
     metrics: JSON.parse(JSON.stringify(brain.metrics)),
     trialRecord: { ...trialRecord },
   };
   const headerBytes = new TextEncoder().encode(JSON.stringify(meta));
   const payloadOffset = Math.ceil((12 + headerBytes.length) / 4) * 4;
-  const weightBytes = new Uint8Array(flat.buffer, flat.byteOffset, flat.byteLength);
   const out = new Uint8Array(payloadOffset + weightBytes.length);
 
   for (let i = 0; i < 8; i++) out[i] = BRAIN_MAGIC.charCodeAt(i);
@@ -135,13 +178,16 @@ export function importBrainBinary(
   targetBrain = new SeedJepaBrain()
 ): { ok: true; brain: SeedJepaBrain; meta: BrainFileMetadata } | { ok: false; error: string } {
   if (bytes.byteLength < 32) return { ok: false, error: '파일이 너무 작습니다 (.brain 헤더 누락).' };
+  if (bytes.byteLength > MAX_BRAIN_FILE_BYTES) {
+    return { ok: false, error: `허용 용량을 초과한 .brain 파일입니다 (${bytes.byteLength} B).` };
+  }
   const magic = String.fromCharCode(...bytes.subarray(0, 8));
   if (magic !== BRAIN_MAGIC) return { ok: false, error: `지원하지 않는 뇌 파일 형식입니다 (${magic}).` };
 
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const headerLen = dv.getUint32(8, true);
   const payloadOffset = Math.ceil((12 + headerLen) / 4) * 4;
-  if (headerLen <= 0 || payloadOffset >= bytes.byteLength) {
+  if (headerLen <= 0 || headerLen > MAX_BRAIN_HEADER_BYTES || payloadOffset >= bytes.byteLength) {
     return { ok: false, error: '손상된 .brain 헤더 길이입니다.' };
   }
 
@@ -152,39 +198,97 @@ export function importBrainBinary(
     return { ok: false, error: '.brain 메타데이터 JSON 파싱 실패.' };
   }
 
-  if (meta.archVersion !== MODEL_ARCH_VERSION || meta.obsDim !== OBS_DIM || meta.actDim !== ACT_DIM) {
-    return { ok: false, error: `호환되지 않는 신경망 규격입니다 (${meta.archVersion}, obs=${meta.obsDim}).` };
+  if (
+    !meta ||
+    typeof meta !== 'object' ||
+    meta.archVersion !== MODEL_ARCH_VERSION ||
+    meta.obsDim !== OBS_DIM ||
+    meta.actDim !== ACT_DIM
+  ) {
+    return { ok: false, error: `호환되지 않는 신경망 규격입니다 (${meta?.archVersion}, obs=${meta?.obsDim}).` };
   }
 
-  const expectedBytes = meta.totalFloats * 4;
-  if (bytes.byteLength - payloadOffset !== expectedBytes) {
-    return { ok: false, error: `가중치 크기가 일치하지 않습니다 (${bytes.byteLength - payloadOffset} vs ${expectedBytes}).` };
+  const fmt = meta.formatVersion ?? 1;
+  if (fmt !== BRAIN_FORMAT_VERSION && fmt !== BRAIN_FORMAT_Q16_VERSION) {
+    return { ok: false, error: `지원하지 않는 .brain 포맷 버전입니다 (v${fmt}).` };
   }
 
-  // Copy into aligned Float32Array and verify integrity checksum!
-  const aligned = new Uint8Array(expectedBytes);
-  aligned.set(bytes.subarray(payloadOffset, payloadOffset + expectedBytes));
-  const flat = new Float32Array(aligned.buffer);
-  const actualHash = computeFloatChecksumHex(flat);
-  if (actualHash !== meta.checksumHex) {
-    return { ok: false, error: `무결성 체크섬 불일치 (${actualHash} != ${meta.checksumHex}).` };
-  }
-
-  // Verify exact layer shape contract
-  if (meta.layerShapes.length !== targetBrain.allStoredLayers.length) {
+  // Verify exact layer shape contract AND exact expected total float count against live model!
+  if (!Array.isArray(meta.layerShapes) || meta.layerShapes.length !== targetBrain.allStoredLayers.length) {
     return { ok: false, error: '신경망 레이어 수가 일치하지 않습니다.' };
   }
+  let expectedFloats = 0;
   for (let i = 0; i < meta.layerShapes.length; i++) {
-    const [inD, outD] = meta.layerShapes[i];
+    const [inD, outD] = meta.layerShapes[i] ?? [];
     const l = targetBrain.allStoredLayers[i];
     if (l.inDim !== inD || l.outDim !== outD) {
       return { ok: false, error: `레이어 #${i} 차원 불일치 (${inD}x${outD}).` };
     }
+    expectedFloats += l.w.length + l.b.length;
+  }
+  if (meta.totalFloats !== expectedFloats) {
+    return { ok: false, error: `파라미터 수가 모델 규격과 다릅니다 (${meta.totalFloats} vs ${expectedFloats}).` };
+  }
+
+  const bytesPerElem = fmt === BRAIN_FORMAT_Q16_VERSION ? 2 : 4;
+  const expectedBytes = expectedFloats * bytesPerElem;
+  if (bytes.byteLength - payloadOffset !== expectedBytes) {
+    return { ok: false, error: `가중치 크기가 일치하지 않습니다 (${bytes.byteLength - payloadOffset} vs ${expectedBytes}).` };
+  }
+
+  // Copy into aligned buffer and verify payload integrity checksum!
+  const aligned = new Uint8Array(expectedBytes);
+  aligned.set(bytes.subarray(payloadOffset, payloadOffset + expectedBytes));
+  const actualHash = computeBytesChecksumHex(aligned);
+  if (actualHash !== meta.checksumHex) {
+    return { ok: false, error: `무결성 체크섬 불일치 (${actualHash} != ${meta.checksumHex}).` };
+  }
+
+  let flat: Float32Array;
+  if (fmt === BRAIN_FORMAT_Q16_VERSION) {
+    if (!Array.isArray(meta.q16Scales) || meta.q16Scales.length !== targetBrain.allStoredLayers.length) {
+      return { ok: false, error: 'q16 양자화 스케일 정보가 손상되었습니다.' };
+    }
+    const q16 = new Int16Array(aligned.buffer);
+    flat = new Float32Array(expectedFloats);
+    let off = 0;
+    for (let li = 0; li < targetBrain.allStoredLayers.length; li++) {
+      const l = targetBrain.allStoredLayers[li];
+      const scale = Number(meta.q16Scales[li]);
+      if (!Number.isFinite(scale) || scale < 0 || scale > 100) {
+        return { ok: false, error: `레이어 #${li} 스케일 값이 비정상입니다.` };
+      }
+      const len = l.w.length + l.b.length;
+      for (let i = 0; i < len; i++) {
+        flat[off + i] = q16[off + i] * scale;
+      }
+      off += len;
+    }
+  } else {
+    flat = new Float32Array(aligned.buffer);
+    for (let i = 0; i < flat.length; i++) {
+      if (!Number.isFinite(flat[i]) || Math.abs(flat[i]) > 1e4) {
+        return { ok: false, error: `비정상 가중치 값(NaN/Inf/발산)이 포함되어 있습니다 (#${i}).` };
+      }
+    }
   }
 
   unpackBrainWeights(targetBrain, flat);
-  targetBrain.metrics = { ...targetBrain.metrics, ...meta.metrics };
-  targetBrain.setContinualAnchor(); // Protect loaded knowledge from catastrophic forgetting on small local windows!
+  if (meta.metrics && typeof meta.metrics === 'object') {
+    const m = meta.metrics;
+    targetBrain.metrics = {
+      ...targetBrain.metrics,
+      trainSteps: Number.isFinite(m.trainSteps) ? Math.max(0, Math.floor(m.trainSteps)) : targetBrain.metrics.trainSteps,
+      totalTransitions: Number.isFinite(m.totalTransitions) ? Math.max(0, Math.floor(m.totalTransitions)) : targetBrain.metrics.totalTransitions,
+      playerTransitions: Number.isFinite(m.playerTransitions) ? Math.max(0, Math.floor(m.playerTransitions)) : targetBrain.metrics.playerTransitions,
+      dreamEpochs: Number.isFinite(m.dreamEpochs) ? Math.max(0, Math.floor(m.dreamEpochs)) : targetBrain.metrics.dreamEpochs,
+      latentPredMse: Number.isFinite(m.latentPredMse) ? m.latentPredMse : targetBrain.metrics.latentPredMse,
+      shuffleMse: Number.isFinite(m.shuffleMse) ? m.shuffleMse : targetBrain.metrics.shuffleMse,
+      meanUncertainty: Number.isFinite(m.meanUncertainty) ? m.meanUncertainty : targetBrain.metrics.meanUncertainty,
+      pretrainedOrigin: Boolean(m.pretrainedOrigin),
+    };
+  }
+  targetBrain.setContinualAnchor();
   return { ok: true, brain: targetBrain, meta };
 }
 

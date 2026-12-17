@@ -158,6 +158,11 @@ export class SeedAiBridge {
   private exportResolver: ((res: { bytes: Uint8Array; filename: string }) => void) | null = null;
   private importResolver: ((res: { ok: boolean; error?: string; meta?: BrainFileMetadata }) => void) | null = null;
 
+  // Ephemeral Spectator Isolation: spectating another player's shared brain NEVER overwrites personal IndexedDB!
+  public isSpectatingSharedBrain = false;
+  private personalBackupBytes: Uint8Array | null = null;
+  private personalTrialRecordBackup: GraduationTrialRecord | null = null;
+
   public async init(): Promise<void> {
     if (this.ready) return;
 
@@ -253,9 +258,13 @@ export class SeedAiBridge {
         unpackBrainWeights(this.localBrain, msg.weights);
         this.localBrain.metrics = msg.metrics;
         this.metrics = msg.metrics;
-        if (msg.meta?.trialRecord) this.trialRecord = { ...this.trialRecord, ...msg.meta.trialRecord };
+        if (!this.isSpectatingSharedBrain && msg.meta?.trialRecord) {
+          this.trialRecord = { ...this.trialRecord, ...msg.meta.trialRecord };
+        }
         this.refreshVisualMetrics();
-        void this.persistToIndexedDB();
+        if (!this.isSpectatingSharedBrain) {
+          void this.persistToIndexedDB();
+        }
       }
       if (this.importResolver) {
         const fn = this.importResolver;
@@ -736,9 +745,43 @@ export class SeedAiBridge {
     this.adaptCooldownT = 0;
   }
 
-  /** Persist current brain weights cleanly to browser IndexedDB */
+  /** Persist current brain weights cleanly to browser IndexedDB (strictly blocked during Spectator Mode!) */
   public async persistToIndexedDB(): Promise<void> {
+    if (this.isSpectatingSharedBrain) return;
     await saveBrainToIndexedDB(this.localBrain, this.trialRecord);
+  }
+
+  /** Export compact Int16-quantized `.brain` (v2) for online sharing (~220-255 KB gzipped -> 100% fits D1 budget!) */
+  public exportShareBrainBytes(seedLabel = 'SEED_SHARE'): Uint8Array {
+    return exportBrainBinary(this.localBrain, this.trialRecord, seedLabel, 'q16');
+  }
+
+  /** Load an opponent's shared `.brain` strictly in ephemeral Spectator Mode (NEVER overwrites personal brain!) */
+  public async loadSpectatorBrainBytes(bytes: Uint8Array): Promise<{ ok: boolean; error?: string; meta?: BrainFileMetadata }> {
+    if (!this.isSpectatingSharedBrain) {
+      this.personalBackupBytes = exportBrainBinary(this.localBrain, this.trialRecord, 'PERSONAL_BACKUP', 'f32');
+      this.personalTrialRecordBackup = { ...this.trialRecord };
+    }
+    this.isSpectatingSharedBrain = true;
+    const res = await this.importBrainBytes(bytes, true);
+    if (!res.ok) {
+      await this.restorePersonalBrainIfSpectating();
+    }
+    return res;
+  }
+
+  /** Restore the player's personal trained brain cleanly when leaving Spectator Mode */
+  public async restorePersonalBrainIfSpectating(): Promise<void> {
+    if (!this.isSpectatingSharedBrain) return;
+    const backup = this.personalBackupBytes;
+    const recBackup = this.personalTrialRecordBackup;
+    this.isSpectatingSharedBrain = false;
+    this.personalBackupBytes = null;
+    this.personalTrialRecordBackup = null;
+    if (recBackup) this.trialRecord = recBackup;
+    if (backup) {
+      await this.importBrainBytes(backup, true);
+    }
   }
 
   /** Export portable `.brain` binary file bytes */
@@ -774,7 +817,10 @@ export class SeedAiBridge {
   }
 
   /** Import an external `.brain` file (pure data-only, checksum-verified!) */
-  public async importBrainBytes(bytes: Uint8Array): Promise<{ ok: boolean; error?: string; meta?: BrainFileMetadata }> {
+  public async importBrainBytes(
+    bytes: Uint8Array,
+    skipPersist = false
+  ): Promise<{ ok: boolean; error?: string; meta?: BrainFileMetadata }> {
     if (this.worker) {
       const copy = new Uint8Array(bytes);
       return new Promise((resolve) => {
@@ -785,9 +831,13 @@ export class SeedAiBridge {
     const res = importBrainBinary(bytes, this.localBrain);
     if (!res.ok) return { ok: false, error: res.error };
     this.metrics = JSON.parse(JSON.stringify(res.meta.metrics));
-    if (res.meta.trialRecord) this.trialRecord = { ...this.trialRecord, ...res.meta.trialRecord };
+    if (!this.isSpectatingSharedBrain && res.meta.trialRecord) {
+      this.trialRecord = { ...this.trialRecord, ...res.meta.trialRecord };
+    }
     this.refreshVisualMetrics();
-    await this.persistToIndexedDB();
+    if (!skipPersist && !this.isSpectatingSharedBrain) {
+      await this.persistToIndexedDB();
+    }
     return { ok: true, meta: res.meta };
   }
 

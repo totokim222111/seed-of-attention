@@ -127,21 +127,34 @@ export async function gzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
   }
 }
 
-export async function gunzipIfNeeded(bytes: Uint8Array): Promise<Uint8Array> {
+export async function gunzipIfNeeded(bytes: Uint8Array, maxOutputBytes = 720_000): Promise<Uint8Array> {
   const isGz = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-  if (!isGz || typeof DecompressionStream === 'undefined') return bytes;
+  if (!isGz || typeof DecompressionStream === 'undefined') {
+    if (bytes.byteLength > maxOutputBytes) {
+      throw new Error(`허용 용량(${maxOutputBytes} B) 초과`);
+    }
+    return bytes;
+  }
   const ds = new DecompressionStream('gzip');
   const writer = ds.writable.getWriter();
-  writer.write(new Uint8Array(bytes));
-  writer.close();
+  void writer.write(new Uint8Array(bytes)).catch(() => {});
+  void writer.close().catch(() => {});
   const chunks: Uint8Array[] = [];
   const reader = ds.readable.getReader();
   let total = 0;
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
-    chunks.push(value);
     total += value.byteLength;
+    if (total > maxOutputBytes) {
+      try {
+        await reader.cancel();
+      } catch {
+        // ignore
+      }
+      throw new Error(`압축 해제 용량이 상한(${maxOutputBytes} B)을 초과했습니다.`);
+    }
+    chunks.push(value);
   }
   const out = new Uint8Array(total);
   let off = 0;
@@ -211,24 +224,41 @@ export async function submitLeaderboardRun(payload: {
   avgPlanMs: number;
   checksum: string;
   brainRawBytes?: Uint8Array;
-}): Promise<{ ok: boolean; online: boolean; rank: number; score: number; id: string; error?: string }> {
+}): Promise<{
+  ok: boolean;
+  online: boolean;
+  rank: number;
+  score: number;
+  id: string;
+  brainSaved: boolean;
+  brainNote?: string;
+  error?: string;
+}> {
   const daily = getDailyBoardInfo();
   const board = payload.board === 'daily' ? daily.boardKey : payload.board;
   const score = computeRunScore(payload.sectors, payload.bosses, payload.distanceM);
   setSavedNickname(payload.nickname);
 
   let brainGzBase64: string | undefined;
+  let brainNote: string | undefined;
   if (payload.brainRawBytes && payload.brainRawBytes.byteLength > 0) {
     const gz = await gzipBytes(payload.brainRawBytes);
-    if (gz.byteLength <= 395_000) {
+    if (gz.byteLength <= 380_000) {
       brainGzBase64 = bytesToBase64(gz);
+    } else {
+      brainNote = `두뇌 압축 크기(${Math.round(gz.byteLength / 1024)}KB) 초과로 점수만 등록됨`;
     }
   }
+
+  const cleanNick = payload.nickname
+    .replace(/[\r\n\t<>]/g, '')
+    .trim()
+    .slice(0, 16) || '이름없는씨앗';
 
   const localEntry: LeaderboardRunEntry = {
     id: `local_${Date.now().toString(36)}`,
     board,
-    nickname: payload.nickname.trim().slice(0, 16) || '이름없는씨앗',
+    nickname: cleanNick,
     score,
     sectors: payload.sectors,
     distance_m: payload.distanceM,
@@ -266,9 +296,26 @@ export async function submitLeaderboardRun(payload: {
     });
     const ct = res.headers.get('content-type') ?? '';
     if (!ct.includes('application/json')) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as { ok: boolean; id?: string; rank?: number; score?: number; error?: string };
+    const data = (await res.json()) as {
+      ok: boolean;
+      id?: string;
+      rank?: number;
+      score?: number;
+      hasBrain?: boolean;
+      brainSaved?: boolean;
+      brainNote?: string;
+      error?: string;
+    };
     if (!res.ok || !data.ok) {
-      return { ok: false, online: true, rank: 0, score, id: localEntry.id, error: data.error ?? '등록 실패' };
+      return {
+        ok: false,
+        online: true,
+        rank: 0,
+        score,
+        id: localEntry.id,
+        brainSaved: false,
+        error: data.error ?? '등록 실패',
+      };
     }
     return {
       ok: true,
@@ -276,6 +323,8 @@ export async function submitLeaderboardRun(payload: {
       rank: data.rank ?? 1,
       score: data.score ?? score,
       id: data.id ?? localEntry.id,
+      brainSaved: Boolean(data.brainSaved ?? data.hasBrain),
+      brainNote: data.brainNote ?? brainNote,
     };
   } catch {
     const localRuns = loadLocalRuns(board);
@@ -286,16 +335,49 @@ export async function submitLeaderboardRun(payload: {
       rank: localRank,
       score,
       id: localEntry.id,
+      brainSaved: false,
+      brainNote: '오프라인 로컬 저장 (두뇌 공유 미전송)',
     };
   }
 }
 
 export async function downloadSharedBrain(runId: string): Promise<{ ok: boolean; bytes?: Uint8Array; error?: string }> {
+  const MAX_WIRE_BYTES = 450_000;
   try {
     const res = await fetch(`/api/brain/${encodeURIComponent(runId)}`);
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-    const buf = new Uint8Array(await res.arrayBuffer());
-    const raw = await gunzipIfNeeded(buf);
+    const cl = Number(res.headers.get('content-length') ?? 0);
+    if (cl > MAX_WIRE_BYTES) return { ok: false, error: `파일 크기 상한 초과 (${cl} B)` };
+    let buf: Uint8Array;
+    if (res.body) {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_WIRE_BYTES) {
+          try {
+            await reader.cancel();
+          } catch {
+            // ignore
+          }
+          return { ok: false, error: `수신 크기 상한(${MAX_WIRE_BYTES} B) 초과` };
+        }
+        chunks.push(value);
+      }
+      buf = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        buf.set(c, off);
+        off += c.byteLength;
+      }
+    } else {
+      buf = new Uint8Array(await res.arrayBuffer());
+      if (buf.byteLength > MAX_WIRE_BYTES) return { ok: false, error: '수신 크기 상한 초과' };
+    }
+    const raw = await gunzipIfNeeded(buf, 720_000);
     return { ok: true, bytes: raw };
   } catch (err) {
     return { ok: false, error: String(err) };

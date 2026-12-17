@@ -248,11 +248,10 @@ export function layerNormBackward(
 }
 
 /**
- * SIGReg + Variance-Floor Anti-Collapse Regularizer (LeWorldModel, arXiv:2603.19312).
- * Projects latent batch Z[B, D] onto K random unit sketches u_k in S^{D-1},
- * matching isotropic Gaussian N(0, I) moments (mean=0, var=1, excess-kurtosis=0)
- * AND enforces per-dimension std >= 0.75 so collapse is mathematically impossible!
- * Accumulates gradients directly into dZ[B, D].
+ * Variance-Floor + Random-Projection Moment Regularizer (inspired by LeWorldModel SIGReg).
+ * Note: differs from the paper's characteristic-function Epps-Pulley test; this lightweight CPU version
+ * combines a per-dimension std >= 0.78 hinge floor with K random unit-sketch moment penalties
+ * (mean=0, var=1, 3rd central moment=0). Accumulates gradients directly into dZ[B, D].
  */
 export function sigRegAntiCollapseLossAndGrad(
   z: Float32Array,

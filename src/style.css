@@ -405,6 +405,12 @@ input:focus-visible {
   pointer-events: none;
 }
 
+.hud .ui-interactive,
+.trial-live-bar,
+.trial-handover-overlay {
+  pointer-events: auto;
+}
+
 .hud-top-left {
   position: absolute;
   top: max(16px, env(safe-area-inset-top, 16px));
@@ -2648,8 +2654,8 @@ body.ui-modal-open.ui-nav-kbd .title-overlay:not(.hidden) .title-link.ui-focus::
   }
 
   .hud.has-boss .trial-live-bar {
-    top: max(40px, calc(env(safe-area-inset-top, 8px) + 32px));
-    bottom: auto;
+    top: auto;
+    bottom: max(10px, env(safe-area-inset-bottom, 10px));
   }
 
   .hud-bottom-cue {
@@ -2753,6 +2759,16 @@ body.ui-modal-open.ui-nav-kbd .title-overlay:not(.hidden) .title-link.ui-focus::
 }
 
 @media (max-width: 720px) {
+  .hud-boss {
+    top: max(48px, calc(env(safe-area-inset-top, 8px) + 40px));
+    width: min(300px, 84vw);
+  }
+
+  .hud.has-boss .transient-toast {
+    top: max(92px, calc(env(safe-area-inset-top, 8px) + 84px));
+    bottom: auto !important;
+  }
+
   .title-overlay {
     justify-content: center;
     align-items: flex-end;
@@ -2764,10 +2780,19 @@ body.ui-modal-open.ui-nav-kbd .title-overlay:not(.hidden) .title-link.ui-focus::
   }
 
   .lb-row {
-    grid-template-columns: 30px 1fr auto;
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    row-gap: 6px;
   }
 
   .lb-meta {
     display: none;
+  }
+
+  .lb-battle-btn {
+    grid-column: 1 / -1;
+    justify-self: end;
+    width: auto;
+    min-width: 84px;
+    white-space: nowrap;
   }
 }

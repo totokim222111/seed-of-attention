@@ -153,7 +153,17 @@ export class SeedMpcPlanner {
     //  - For C_jepa_mpc_only: pure world-model search with zero BC prior weight!
     const useBcPrior = mode !== 'C_jepa_mpc_only';
     const bcPriorWeight = mode === 'D_jepa_bc_mpc' ? 0.55 : mode === 'E_pretrained' ? 0.35 : 0;
-    const hasVisibleThreat = obs[33] > 0.5 || obs[39] > 0.5;
+    // Symmetrical threat & projectile presence detection (works left, right, AND point-blank; never confuses signed dx with absence!)
+    const hasVisibleEnemyOrBoss =
+      obs[38] > 0.5 ||
+      Math.abs(obs[33]) > 1e-4 ||
+      Math.abs(obs[34]) > 1e-4 ||
+      Math.abs(obs[35]) > 1e-4 ||
+      obs[36] > 0.01 ||
+      obs[37] > 0.5;
+    const hasVisibleBolt =
+      Math.abs(obs[39]) > 1e-4 || Math.abs(obs[40]) > 1e-4 || Math.abs(obs[41]) > 1e-4 || obs[42] > 0.5;
+    const hasVisibleThreat = hasVisibleEnemyOrBoss || hasVisibleBolt;
     const threatExposed = obs[37] > 0.5; // strictly observable staggered/recovery visual cue
     const effCombatW = hasVisibleThreat ? combatW * (threatExposed ? 1.45 : 1.0) : 0;
 

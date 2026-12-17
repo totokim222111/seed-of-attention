@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS shared_brains (
   run_id TEXT PRIMARY KEY,
   board TEXT NOT NULL,
   checksum TEXT NOT NULL,
-  data_gz BLOB NOT NULL,          -- gzip-compressed SEEDBRN1 (~250-290KB); auto-pruned to Top 30 per board
+  data_gz BLOB NOT NULL,          -- gzip-compressed v2 q16 SEEDBRN1 (~280-290KB); auto-pruned to Top 20 per board & 14d daily expiry
   byte_len INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );

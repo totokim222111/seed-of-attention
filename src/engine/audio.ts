@@ -391,6 +391,12 @@ export class AudioEngineV2 {
     this.playedAssetsLog.add(`bgm:${BGM_URLS[key]}`);
   }
 
+  public stopBgm(fadeSec = 0.25): void {
+    this.currentBgm = null;
+    this.pendingBgmKey = null;
+    this.stopCurrentBgm(fadeSec);
+  }
+
   public playBgm(key: BgmKeyV2): void {
     if (this.bgmHoldingForIntro && key === 'act1') {
       this.currentBgm = key;

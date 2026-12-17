@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host --port 4182 --strictPort",
     "typecheck": "tsc --noEmit",
-    "deploy": "npm run build && node scripts/deploy.mjs"
+    "bench:jepa": "npx esbuild scripts/bench_phase1_jepa.ts --bundle --platform=node --format=esm --outfile=.tmp_bench.mjs && node .tmp_bench.mjs",
+    "deploy:pages": "npm run build && npx wrangler pages deploy dist --project-name seed-of-attention"
   },
   "dependencies": {
     "pixi.js": "^8.9.2"

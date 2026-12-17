@@ -18,6 +18,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { performance } from 'node:perf_hooks';
 
 import {
@@ -509,7 +510,7 @@ function collectBossCombatDemos(
         roomHeight: 900,
         waterY: null,
         hpFrac: hp / 100,
-        attackCd: 0,
+        attackCd,
         canDoubleJump: true,
         canDash: true,
         canWallJump: true,
@@ -999,7 +1000,7 @@ function evaluateGroup(
         roomHeight: 900,
         waterY: null,
         hpFrac: hp / 100,
-        attackCd: 0,
+        attackCd,
         canDoubleJump: true,
         canDash: true,
         canWallJump: true,
@@ -1191,7 +1192,7 @@ function evaluateGroup(
     avgClearTimeSec: stagesCleared > 0 ? clearTimeSum / stagesCleared : 0,
     bossDuelsTested: bossSeeds.length,
     bossAttackAvoidRate: totalBossAttacks > 0 ? avoidedBossAttacks / totalBossAttacks : 0,
-    bossDefeatRate: bossDefeated / bossSeeds.length,
+    bossDefeatRate: bossSeeds.length > 0 ? bossDefeated / bossSeeds.length : 0,
     latentPredMse: latentErrCnt > 0 ? latentErrSum / latentErrCnt : 0,
     shuffleMse: shuffleErrCnt > 0 ? shuffleErrSum / shuffleErrCnt : 0,
     latentStd: evalBrain.metrics.latentStd,
@@ -1246,73 +1247,111 @@ async function main() {
   const pRng = new SeededRng(2026);
   const pTrav = collectTraversalDemos(demoCollector, playerTrainSeeds, 'balanced_explorer', pRng, 0.085, 145);
   const pBoss = collectBossCombatDemos(demoCollector, playerBossTrainSeeds, 'balanced_explorer', pRng);
-  const sharedDataset = demoCollector.replay;
+  const sharedDataset = [...demoCollector.replay, ...demoCollector.heldOutVal];
   console.log(`[Player Demo Dataset] Total=${sharedDataset.length} transitions (${pTrav} traversal + ${pBoss} boss combat) — 0% overlap with unseen seeds 50001..50100 & 60001..60020`);
 
+  // Helper: train controlled equal-step + optional equal-Dream brain with exact loss weights preserved!
+  const trainControlled = (
+    initSeed: number,
+    opts: { trainJepa: boolean; trainPolicy: boolean; jepaPredWeight: number; sigRegWeight: number; dreamSteps: number }
+  ) => {
+    const br = new SeedJepaBrain(initSeed);
+    for (const tr of sharedDataset) br.addTransition(tr);
+    for (let s = 0; s < TRAIN_STEPS; s++) {
+      const lr = s < 260 ? 1.8e-3 : 9e-4;
+      br.trainStep({
+        batchSize: 32,
+        lr,
+        trainJepa: opts.trainJepa,
+        trainPolicy: opts.trainPolicy,
+        jepaPredWeight: opts.jepaPredWeight,
+        sigRegWeight: opts.sigRegWeight,
+        mirrorProb: 0.35,
+      });
+    }
+    let dreamRes = null;
+    if (opts.dreamSteps > 0) {
+      dreamRes = br.runDreamConsolidation(opts.dreamSteps, {
+        trainJepa: opts.trainJepa,
+        trainPolicy: opts.trainPolicy,
+        jepaPredWeight: opts.jepaPredWeight,
+        sigRegWeight: opts.sigRegWeight,
+      });
+    }
+    return { brain: br, dreamRes };
+  };
+
   // -------------------------------------------------------------------------
-  // 4. Train Group B (BC Only), Group C (JEPA MPC Only), Group D (Full JEPA+BC+MPC)
+  // 4. Controlled Equal-Step (420) & Equal-Dream (485) Comparisons (Init Seed 42)
   // -------------------------------------------------------------------------
   const TRAIN_STEPS = 420;
+  const DREAM_STEPS = 65;
 
-  // Group B: Behavior Cloning ONLY (zero JEPA world model!)
-  const brainB = new SeedJepaBrain(42);
-  for (const tr of sharedDataset) brainB.addTransition(tr);
-  for (let s = 0; s < TRAIN_STEPS; s++) {
-    brainB.trainStep({ batchSize: 32, lr: 1.6e-3, trainJepa: false, trainPolicy: true, mirrorProb: 0.35 });
-  }
-  console.log(`[Group B BC-Only] bcLoss=${brainB.metrics.bcLoss.toFixed(4)}, bcMoveAcc=${(brainB.metrics.bcMoveAcc * 100).toFixed(1)}%`);
+  const { brain: brainB } = trainControlled(42, { trainJepa: false, trainPolicy: true, jepaPredWeight: 0, sigRegWeight: 0, dreamSteps: 0 });
+  const { brain: brainC } = trainControlled(42, { trainJepa: true, trainPolicy: false, jepaPredWeight: 1, sigRegWeight: 0.35, dreamSteps: 0 });
+  const { brain: brainD420 } = trainControlled(42, { trainJepa: true, trainPolicy: true, jepaPredWeight: 1, sigRegWeight: 0.35, dreamSteps: 0 });
+  const { brain: brainG420 } = trainControlled(42, { trainJepa: true, trainPolicy: true, jepaPredWeight: 0, sigRegWeight: 0, dreamSteps: 0 });
+  const { brain: brainI420 } = trainControlled(42, { trainJepa: true, trainPolicy: true, jepaPredWeight: 1, sigRegWeight: 0, dreamSteps: 0 });
 
-  // Group C: JEPA World Model ONLY (zero BC policy!)
-  const brainC = new SeedJepaBrain(42);
-  for (const tr of sharedDataset) brainC.addTransition(tr);
-  for (let s = 0; s < TRAIN_STEPS; s++) {
-    brainC.trainStep({ batchSize: 32, lr: 1.6e-3, trainJepa: true, trainPolicy: false, mirrorProb: 0.35 });
-  }
-  console.log(`[Group C JEPA-Only] latentMSE=${brainC.metrics.latentPredMse.toFixed(4)} vs shuffle=${brainC.metrics.shuffleMse.toFixed(4)}, latentStd=${brainC.metrics.latentStd.toFixed(3)}, hazardBCE=${brainC.metrics.hazardBce.toFixed(4)}`);
+  // Equal 485-step (+65 Dream with loss weights enforced during Dream too!)
+  const { brain: brainD, dreamRes } = trainControlled(42, { trainJepa: true, trainPolicy: true, jepaPredWeight: 1, sigRegWeight: 0.35, dreamSteps: DREAM_STEPS });
+  const { brain: brainG485 } = trainControlled(42, { trainJepa: true, trainPolicy: true, jepaPredWeight: 0, sigRegWeight: 0, dreamSteps: DREAM_STEPS });
+  const { brain: brainI485 } = trainControlled(42, { trainJepa: true, trainPolicy: true, jepaPredWeight: 1, sigRegWeight: 0, dreamSteps: DREAM_STEPS });
 
-  // Group D: Full JEPA + SIGReg + BC + Dream Consolidation (starts from same init or E base)
-  const brainD = new SeedJepaBrain(42);
-  for (const tr of sharedDataset) brainD.addTransition(tr);
-  for (let s = 0; s < TRAIN_STEPS; s++) {
-    const lr = s < 260 ? 1.8e-3 : 9e-4;
-    brainD.trainStep({ batchSize: 32, lr, trainJepa: true, trainPolicy: true, mirrorProb: 0.35 });
-  }
-  const dreamRes = brainD.runDreamConsolidation(65);
-  console.log(`[Group D Full JEPA+BC+MPC] latentMSE=${brainD.metrics.latentPredMse.toFixed(4)} vs shuffle=${brainD.metrics.shuffleMse.toFixed(4)}, latentStd=${brainD.metrics.latentStd.toFixed(3)}, bcMoveAcc=${(brainD.metrics.bcMoveAcc * 100).toFixed(1)}%, dreamImproved=${dreamRes.improved}, rolledBack=${dreamRes.rolledBack}`);
-
-  // Group G: No-JEPA-Loss Supervised Value-Model (jepaPredWeight=0, sigRegWeight=0) + BC + SAME MPC!
-  // Tests whether removing ONLY JEPA's self-supervised latent prediction + SIGReg breaks multi-step MPC!
-  const brainG = new SeedJepaBrain(42);
-  for (const tr of sharedDataset) brainG.addTransition(tr);
-  for (let s = 0; s < TRAIN_STEPS; s++) {
-    const lr = s < 260 ? 1.8e-3 : 9e-4;
-    brainG.trainStep({ batchSize: 32, lr, sigRegWeight: 0, jepaPredWeight: 0, trainJepa: true, trainPolicy: true, mirrorProb: 0.35 });
-  }
-  console.log(`[Group G No-JEPA-Loss Value+BC] latentMSE=${brainG.metrics.latentPredMse.toFixed(4)} vs shuffle=${brainG.metrics.shuffleMse.toFixed(4)}, latentStd=${brainG.metrics.latentStd.toFixed(3)}, hazardBCE=${brainG.metrics.hazardBce.toFixed(4)}`);
-
-  // Group I: JEPA WITHOUT SIGReg (sigRegWeight=0, jepaPredWeight=1.0) + BC + SAME MPC!
-  const brainI = new SeedJepaBrain(42);
-  for (const tr of sharedDataset) brainI.addTransition(tr);
-  for (let s = 0; s < TRAIN_STEPS; s++) {
-    const lr = s < 260 ? 1.8e-3 : 9e-4;
-    brainI.trainStep({ batchSize: 32, lr, sigRegWeight: 0, jepaPredWeight: 1.0, trainJepa: true, trainPolicy: true, mirrorProb: 0.35 });
-  }
-  console.log(`[Group I JEPA-No-SIGReg+BC] latentMSE=${brainI.metrics.latentPredMse.toFixed(4)} vs shuffle=${brainI.metrics.shuffleMse.toFixed(4)}, latentStd=${brainI.metrics.latentStd.toFixed(3)}, hazardBCE=${brainI.metrics.hazardBce.toFixed(4)}`);
+  console.log(`[Equal 420-step] B(bcAcc=${(brainB.metrics.bcMoveAcc * 100).toFixed(1)}%), D(mse=${brainD420.metrics.latentPredMse.toFixed(3)}), G(mse=${brainG420.metrics.latentPredMse.toFixed(3)}), I(mse=${brainI420.metrics.latentPredMse.toFixed(3)})`);
+  console.log(`[Equal 485-step +Dream] D dreamImproved=${dreamRes?.improved}, rolledBack=${dreamRes?.rolledBack}`);
 
   // -------------------------------------------------------------------------
-  // 5. Evaluate ALL 10 Groups (Original 6 + 4 Causal JEPA-vs-MPC Ablations!)
+  // 5. Evaluate ALL Controlled Groups on Unseen 100 Traversal + 20 Boss Seeds
   // -------------------------------------------------------------------------
   const results: GroupEvalReport[] = [];
   results.push(evaluateGroup('A: Untrained + MPC(h=4)', brainA, 'A_untrained', unseenTrialSeeds, unseenBossSeeds, false, 4));
-  results.push(evaluateGroup('B: BC Only (No JEPA/MPC)', brainB, 'B_bc_only', unseenTrialSeeds, unseenBossSeeds, false, 1));
-  results.push(evaluateGroup('F: Trained BC + Untrained JEPA + MPC(h=4)', brainB, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 4));
-  results.push(evaluateGroup('G: No-JEPA-Loss Value + BC + MPC(h=4)', brainG, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 4));
-  results.push(evaluateGroup('I: JEPA(No-SIGReg) + BC + MPC(h=4)', brainI, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 4));
-  results.push(evaluateGroup('H: Full JEPA + BC + Greedy MPC(h=1)', brainD, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 1));
-  results.push(evaluateGroup('C: JEPA + MPC Only (No BC)', brainC, 'C_jepa_mpc_only', unseenTrialSeeds, unseenBossSeeds, false, 4));
-  results.push(evaluateGroup('E: Pretrained Basic Only', brainE, 'E_pretrained', unseenTrialSeeds, unseenBossSeeds, false, 4));
-  results.push(evaluateGroup('D-Frozen: Full JEPA+BC+MPC(h=4)', brainD, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 4));
-  results.push(evaluateGroup('D-Online: Full JEPA+BC+MPC+Adapt', brainD, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, true, 4));
+  results.push(evaluateGroup('B: BC Only (420 steps, no MPC)', brainB, 'B_bc_only', unseenTrialSeeds, unseenBossSeeds, false, 1));
+  results.push(evaluateGroup('F: BC(420) + Untrained JEPA + MPC(h=4)', brainB, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 4));
+  results.push(evaluateGroup('C: JEPA+MPC Only (420 steps, no BC)', brainC, 'C_jepa_mpc_only', unseenTrialSeeds, unseenBossSeeds, false, 4));
+  results.push(evaluateGroup('E: Pretrained Basic Only (160 steps)', brainE, 'E_pretrained', unseenTrialSeeds, unseenBossSeeds, false, 4));
+  // Equal 420-step controlled comparisons
+  results.push(evaluateGroup('D-420(h=1): Full JEPA+BC + MPC(h=1)', brainD420, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 1));
+  results.push(evaluateGroup('D-420(h=4): Full JEPA+BC + MPC(h=4)', brainD420, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 4));
+  results.push(evaluateGroup('G-420(h=1): No-JEPA-Loss + BC + MPC(h=1)', brainG420, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 1));
+  results.push(evaluateGroup('G-420(h=4): No-JEPA-Loss + BC + MPC(h=4)', brainG420, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 4));
+  results.push(evaluateGroup('I-420(h=4): No-SIGReg JEPA + BC + MPC(h=4)', brainI420, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 4));
+  // Equal 485-step (+65 Dream) controlled comparisons
+  results.push(evaluateGroup('D-485(h=1): Full JEPA+BC+Dream + MPC(h=1)', brainD, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 1));
+  results.push(evaluateGroup('D-485(h=4): Full JEPA+BC+Dream + MPC(h=4)', brainD, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 4));
+  results.push(evaluateGroup('D-485-Online: Full + Online Adapt(h=4)', brainD, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, true, 4));
+  results.push(evaluateGroup('G-485(h=1): No-JEPA+Dream + MPC(h=1)', brainG485, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 1));
+  results.push(evaluateGroup('G-485(h=4): No-JEPA+Dream + MPC(h=4)', brainG485, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 4));
+  results.push(evaluateGroup('I-485(h=4): No-SIGReg+Dream + MPC(h=4)', brainI485, 'D_jepa_bc_mpc', unseenTrialSeeds, unseenBossSeeds, false, 4));
+
+  // Multi-Seed Robustness Check (Init Seeds 42, 43, 44 @ Equal 420 Steps, 100 Unseen Traversal Seeds)
+  const multiSeedSummary: { seed: number; D420_h4: number; G420_h1: number; G420_h4: number; I420_h4: number }[] = [];
+  for (const initSeed of [42, 43, 44]) {
+    if (initSeed === 42) {
+      multiSeedSummary.push({
+        seed: 42,
+        D420_h4: Number((results.find((r) => r.groupName.startsWith('D-420(h=4)'))!.stageClearRate * 100).toFixed(1)),
+        G420_h1: Number((results.find((r) => r.groupName.startsWith('G-420(h=1)'))!.stageClearRate * 100).toFixed(1)),
+        G420_h4: Number((results.find((r) => r.groupName.startsWith('G-420(h=4)'))!.stageClearRate * 100).toFixed(1)),
+        I420_h4: Number((results.find((r) => r.groupName.startsWith('I-420(h=4)'))!.stageClearRate * 100).toFixed(1)),
+      });
+    } else {
+      const { brain: dS } = trainControlled(initSeed, { trainJepa: true, trainPolicy: true, jepaPredWeight: 1, sigRegWeight: 0.35, dreamSteps: 0 });
+      const { brain: gS } = trainControlled(initSeed, { trainJepa: true, trainPolicy: true, jepaPredWeight: 0, sigRegWeight: 0, dreamSteps: 0 });
+      const { brain: iS } = trainControlled(initSeed, { trainJepa: true, trainPolicy: true, jepaPredWeight: 1, sigRegWeight: 0, dreamSteps: 0 });
+      const eD = evaluateGroup(`D420-s${initSeed}`, dS, 'D_jepa_bc_mpc', unseenTrialSeeds, [], false, 4);
+      const eG1 = evaluateGroup(`G420h1-s${initSeed}`, gS, 'D_jepa_bc_mpc', unseenTrialSeeds, [], false, 1);
+      const eG4 = evaluateGroup(`G420h4-s${initSeed}`, gS, 'D_jepa_bc_mpc', unseenTrialSeeds, [], false, 4);
+      const eI = evaluateGroup(`I420-s${initSeed}`, iS, 'D_jepa_bc_mpc', unseenTrialSeeds, [], false, 4);
+      multiSeedSummary.push({
+        seed: initSeed,
+        D420_h4: Number((eD.stageClearRate * 100).toFixed(1)),
+        G420_h1: Number((eG1.stageClearRate * 100).toFixed(1)),
+        G420_h4: Number((eG4.stageClearRate * 100).toFixed(1)),
+        I420_h4: Number((eI.stageClearRate * 100).toFixed(1)),
+      });
+    }
+  }
 
   // -------------------------------------------------------------------------
   // 6. Player Style Divergence Proof (High-Jumper vs Dash-Acrobat on IDENTICAL 30 unseen seeds!)
@@ -1329,28 +1368,40 @@ async function main() {
   const evalDashStyle = evaluateGroup('Style-2: Dash-Acrobat', brainDashStyle, 'D_jepa_bc_mpc', unseenTrialSeeds.slice(0, 30), unseenBossSeeds.slice(0, 5), false);
 
   // -------------------------------------------------------------------------
-  // 7. `.brain` Binary Export -> Import Bit-Exact Parity Test
+  // 7. `.brain` Binary Export -> Import Parity (v1 f32 bit-exact + v2 q16 compact share wire size!)
   // -------------------------------------------------------------------------
+  const d485Rep = results.find((r) => r.groupName.startsWith('D-485(h=4)'))!;
   const dummyTrialRec: GraduationTrialRecord = {
     attempted: 100,
-    cleared: Math.round(results[4].stageClearRate * 100),
+    cleared: Math.round(d485Rep.stageClearRate * 100),
     lastSeed: 50001,
     lastCleared: true,
-    lastBossDefeated: results[5].bossDefeatRate > 0,
-    lastClearTimeSec: results[4].avgClearTimeSec,
+    lastBossDefeated: d485Rep.bossDefeatRate > 0,
+    lastClearTimeSec: d485Rep.avgClearTimeSec,
     lastBossName: 'BENCHMARK',
   };
-  const exportedBytes = exportBrainBinary(brainD, dummyTrialRec, 'SEED_BENCH_0001');
-  const brainDRestored = new SeedJepaBrain(999); // different random seed on purpose!
+  const exportedBytes = exportBrainBinary(brainD, dummyTrialRec, 'SEED_BENCH_0001', 'f32');
+  const brainDRestored = new SeedJepaBrain(999);
   const importedRes = importBrainBinary(exportedBytes, brainDRestored);
-  if (!importedRes.ok) throw new Error(`.brain import failed: ${importedRes.error}`);
+  if (!importedRes.ok) throw new Error(`.brain v1 import failed: ${importedRes.error}`);
   const importedMeta = importedRes.meta;
+
+  // Verify v2 q16 share format size & accuracy!
+  const q16Bytes = exportBrainBinary(brainD, dummyTrialRec, 'SEED_SHARE_Q16', 'q16');
+  const q16GzBytes = gzipSync(q16Bytes);
+  const brainQ16Restored = new SeedJepaBrain(999);
+  const q16Res = importBrainBinary(q16Bytes, brainQ16Restored);
+  if (!q16Res.ok) throw new Error(`.brain v2 q16 import failed: ${q16Res.error}`);
   const origFlat = packBrainWeights(brainD).flat;
   const restFlat = packBrainWeights(brainDRestored).flat;
+  const q16Flat = packBrainWeights(brainQ16Restored).flat;
   let maxWeightDiff = 0;
+  let maxQ16Diff = 0;
   for (let i = 0; i < origFlat.length; i++) {
     const d = Math.abs(origFlat[i] - restFlat[i]);
     if (d > maxWeightDiff) maxWeightDiff = d;
+    const dq = Math.abs(origFlat[i] - q16Flat[i]);
+    if (dq > maxQ16Diff) maxQ16Diff = dq;
   }
   const probeObs = sharedDataset[0].obs;
   const zOrig = brainD.encodeSingle(probeObs);
@@ -1395,8 +1446,11 @@ async function main() {
   console.log(`High-Jumper Style  -> JumpActRate=${(evalJumpStyle.jumpActionRate * 100).toFixed(1)}%, DashActRate=${(evalJumpStyle.dashActionRate * 100).toFixed(1)}%, StageClear=${(evalJumpStyle.stageClearRate * 100).toFixed(1)}%`);
   console.log(`Dash-Acrobat Style -> JumpActRate=${(evalDashStyle.jumpActionRate * 100).toFixed(1)}%, DashActRate=${(evalDashStyle.dashActionRate * 100).toFixed(1)}%, StageClear=${(evalDashStyle.stageClearRate * 100).toFixed(1)}%`);
 
+  console.log('\n==================== MULTI-SEED ROBUSTNESS (420 EQUAL STEPS, 100 UNSEEN SEEDS) ====================');
+  console.table(multiSeedSummary);
+
   const memMb = process.memoryUsage().heapUsed / (1024 * 1024);
-  console.log(`\n[.brain Parity] OK=${parityOk} | Bytes=${exportedBytes.byteLength} | Checksum=${importedMeta.checksumHex} | maxWeightDiff=${maxWeightDiff} | maxLatentDiff=${maxLatentDiff}`);
+  console.log(`\n[.brain Parity] f32 OK=${parityOk} (${exportedBytes.byteLength} B, maxDiff=${maxWeightDiff}) | q16 Share=${q16Bytes.byteLength} B -> gzip=${q16GzBytes.byteLength} B (<380KB? ${q16GzBytes.byteLength <= 380000}, maxQ16Diff=${maxQ16Diff.toExponential(2)})`);
   console.log(`[Runtime Perf] TrainStep=${trainStepMs.toFixed(2)}ms | Heap=${memMb.toFixed(1)}MB | TotalBenchSec=${((performance.now() - tStart) / 1000).toFixed(1)}s`);
 
   const reportObj = {
@@ -1406,6 +1460,8 @@ async function main() {
       trainableParams: brainA.metrics.trainableParams,
       totalStoredWeights: brainA.metrics.totalStoredWeights,
       brainFileBytes: exportedBytes.byteLength,
+      shareQ16RawBytes: q16Bytes.byteLength,
+      shareQ16GzipBytes: q16GzBytes.byteLength,
       latentDim: LATENT_DIM,
       obsDim: 44,
       actDim: 8,
@@ -1419,8 +1475,11 @@ async function main() {
       checksumHex: importedMeta.checksumHex,
       maxWeightDiff,
       maxLatentDiff,
+      q16MaxWeightDiff: Number(maxQ16Diff.toExponential(3)),
+      q16GzipBytes: q16GzBytes.byteLength,
     },
     dreamConsolidation: dreamRes,
+    multiSeed420: multiSeedSummary,
     groups: results,
     styleDivergence: {
       highJumper: {

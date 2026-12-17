@@ -1,20 +1,15 @@
 /**
  * SeedJepaBrain — Real End-to-End In-Browser JEPA World Model + Behavior Cloning Policy + Online Adaptation.
  *
- * Architecture (~167K trainable params + ~58K EMA target params = ~225K total weights):
- *  1. Context Encoder E_theta(o_t)     : 44 -> 192 (SiLU+LN) -> 192 (SiLU+LN) -> 64 (LN)
- *  2. EMA Target Encoder E_bar(o_{t+1}): Stop-gradient EMA mirror of E_theta (tau = 0.015)
- *  3. Action Predictor P_psi(z_t, a_t) : (64+8) -> 192 (SiLU+LN) -> 192 (SiLU+LN) -> 64 (Residual + LN)
- *  4. Latent Value/Risk/Disp Probe V_phi(z): 64 -> 96 (SiLU) -> 7 [progress, hazardLogit, hitValue, dx, dy, logSigma, groundLogit]
- *  5. BC Policy pi_omega(z_t)          : 64 -> 192 (SiLU+LN) -> 128 (SiLU+LN) -> 9 [3 move logits + 6 binary action logits]
+ * Exact Architecture (107,744 trainable params + 40,688 stop-grad EMA target params = 148,432 stored floats):
+ *  1. Context Encoder E_theta(o_t)     : 44 -> 160 (SiLU+LN) -> 160 (SiLU+LN) -> 48 (LN)
+ *  2. EMA Target Encoder E_bar(o_{t+1}): Stop-gradient EMA mirror of E_theta (tau = 0.04 -> 0.015)
+ *  3. Action Predictor P_psi(z_t, a_t) : (48+8) -> 144 (SiLU+LN) -> 128 (SiLU+LN) -> 48 (Residual + LN)
+ *  4. Latent Value/Risk/Disp Probe V_phi(z): 48 -> 80 (SiLU) -> 7 [progress, hazardLogit, hitValue, dx, dy, logSigma, groundLogit]
+ *  5. BC Policy pi_omega(z_t)          : 48 -> 160 (SiLU+LN) -> 128 (SiLU+LN) -> 9 [3 move logits + 6 binary action logits]
  *
- * Anti-Collapse Objective (LeWorldModel, arXiv:2603.19312):
- *  L_JEPA = MSE(P_psi(z_t, a_t), sg(E_bar(o_{t+1}))) + lambda_sig * SIGReg(z_t)
- *
- * Planning from Imitation (arXiv:2612.22322):
- *  - Policy pi_omega operates on JEPA latents z_t and initializes MPC search.
- *  - Readout V_phi reads ONLY from predicted latent embeddings (including heteroscedastic uncertainty).
- *  - Online Adaptation performs fast test-time updates on surprising/damaged transitions!
+ * Anti-Collapse Regularization (variance floor + random-projection moment matching):
+ *  L_JEPA = lambda_pred * MSE(P_psi(z_t, a_t), sg(E_bar(o_{t+1}))) + lambda_sig * Reg(z_t)
  */
 import {
   SeededRng,
@@ -117,7 +112,12 @@ export interface BrainMetrics {
 export interface BrainWeightSnapshot {
   weights: Float32Array[];
   biases: Float32Array[];
+  mw: Float32Array[];
+  vw: Float32Array[];
+  mb: Float32Array[];
+  vb: Float32Array[];
   trainSteps: number;
+  dreamEpochs: number;
 }
 
 export class SeedJepaBrain {
@@ -149,9 +149,13 @@ export class SeedJepaBrain {
 
   public rng: SeededRng;
   public replay: ExperienceTransition[] = [];
+  /** Strictly held-out validation buffer (NEVER sampled by trainStep or Dream -> 0% validation leakage!) */
+  public heldOutVal: ExperienceTransition[] = [];
   public recentWorkingMem: ExperienceTransition[] = [];
   public readonly maxReplaySize: number;
   private replayCursor = 0;
+  private valCursor = 0;
+  private totalAddedCount = 0;
 
   // Running telemetry & style fingerprint
   public metrics: BrainMetrics;
@@ -404,11 +408,23 @@ export class SeedJepaBrain {
       act: new Float32Array(tr.act),
       nextObs: new Float32Array(tr.nextObs),
     };
-    if (this.replay.length < this.maxReplaySize) {
-      this.replay.push(copy);
+    this.totalAddedCount++;
+    // Deterministic 10% holdout split (every 10th transition after first 20) strictly isolated from training!
+    const routeToVal = this.totalAddedCount > 20 && this.totalAddedCount % 10 === 0;
+    if (routeToVal) {
+      if (this.heldOutVal.length < 160) {
+        this.heldOutVal.push(copy);
+      } else {
+        this.heldOutVal[this.valCursor] = copy;
+        this.valCursor = (this.valCursor + 1) % 160;
+      }
     } else {
-      this.replay[this.replayCursor] = copy;
-      this.replayCursor = (this.replayCursor + 1) % this.maxReplaySize;
+      if (this.replay.length < this.maxReplaySize) {
+        this.replay.push(copy);
+      } else {
+        this.replay[this.replayCursor] = copy;
+        this.replayCursor = (this.replayCursor + 1) % this.maxReplaySize;
+      }
     }
     this.recentWorkingMem.push(copy);
     if (this.recentWorkingMem.length > 256) this.recentWorkingMem.shift();
@@ -962,40 +978,60 @@ export class SeedJepaBrain {
     return {
       weights: this.allStoredLayers.map((l) => new Float32Array(l.w)),
       biases: this.allStoredLayers.map((l) => new Float32Array(l.b)),
+      mw: this.allStoredLayers.map((l) => new Float32Array(l.mw)),
+      vw: this.allStoredLayers.map((l) => new Float32Array(l.vw)),
+      mb: this.allStoredLayers.map((l) => new Float32Array(l.mb)),
+      vb: this.allStoredLayers.map((l) => new Float32Array(l.vb)),
       trainSteps: this.metrics.trainSteps,
+      dreamEpochs: this.metrics.dreamEpochs,
     };
   }
 
   public restoreWeights(snap: BrainWeightSnapshot): void {
     for (let i = 0; i < this.allStoredLayers.length; i++) {
-      this.allStoredLayers[i].w.set(snap.weights[i]);
-      this.allStoredLayers[i].b.set(snap.biases[i]);
+      const l = this.allStoredLayers[i];
+      l.w.set(snap.weights[i]);
+      l.b.set(snap.biases[i]);
+      l.mw.set(snap.mw[i]);
+      l.vw.set(snap.vw[i]);
+      l.mb.set(snap.mb[i]);
+      l.vb.set(snap.vb[i]);
     }
     this.metrics.trainSteps = snap.trainSteps;
+    this.metrics.dreamEpochs = snap.dreamEpochs;
   }
 
   /**
    * Dream & Memory Consolidated Training Session (executed at Shrines / Sleep):
-   *  - Holds out a validation slice before training
-   *  - Runs prioritized failure-revisit + mirror-augmented JEPA & BC epochs
-   *  - Compares post-dream validation score vs pre-dream checkpoint; rolls back if regressed!
+   *  - Evaluates strictly on held-out validation split (0% train/Dream leakage!)
+   *  - Honors explicit loss weights (jepaPredWeight / sigRegWeight) during consolidation too
+   *  - Full rollback restores weights + AdamW moments + step counters cleanly on regression!
    */
-  public runDreamConsolidation(steps = 45): {
+  public runDreamConsolidation(
+    steps = 45,
+    opts?: {
+      sigRegWeight?: number;
+      jepaPredWeight?: number;
+      trainJepa?: boolean;
+      trainPolicy?: boolean;
+      prioritizeFailures?: boolean;
+      disableRollback?: boolean;
+    }
+  ): {
     improved: boolean;
     rolledBack: boolean;
     beforeVal: { latentMse: number; shuffleMse: number; hazardBce: number; bcAcc: number };
     afterVal: { latentMse: number; shuffleMse: number; hazardBce: number; bcAcc: number };
+    postTrainVal: { latentMse: number; shuffleMse: number; hazardBce: number; bcAcc: number };
   } {
     if (this.replay.length < 6) {
-      const v = this.evaluateValidationScore(this.replay);
-      return { improved: false, rolledBack: false, beforeVal: v, afterVal: v };
+      const v = this.evaluateValidationScore(this.heldOutVal.length >= 4 ? this.heldOutVal : this.replay);
+      return { improved: false, rolledBack: false, beforeVal: v, afterVal: v, postTrainVal: v };
     }
-    const valCount = Math.min(48, Math.max(4, Math.floor(this.replay.length * 0.2)));
-    const valSlice: ExperienceTransition[] = [];
-    const stepStr = Math.max(1, Math.floor(this.replay.length / valCount));
-    for (let i = 0; i < this.replay.length && valSlice.length < valCount; i += stepStr) {
-      valSlice.push(this.replay[i]);
-    }
+    const valSlice: ExperienceTransition[] =
+      this.heldOutVal.length >= 4
+        ? this.heldOutVal.slice(0, 64)
+        : this.replay.slice(Math.max(0, this.replay.length - Math.min(24, Math.max(4, Math.floor(this.replay.length * 0.2)))));
     const beforeSnap = this.snapshotWeights();
     const beforeVal = this.evaluateValidationScore(valSlice);
 
@@ -1007,16 +1043,20 @@ export class SeedJepaBrain {
       this.trainStep({
         batchSize: Math.min(28, this.replay.length),
         lr: dreamLr,
-        prioritizeFailures: true,
+        prioritizeFailures: opts?.prioritizeFailures ?? true,
         mirrorProb: 0.4,
+        sigRegWeight: opts?.sigRegWeight,
+        jepaPredWeight: opts?.jepaPredWeight,
+        trainJepa: opts?.trainJepa,
+        trainPolicy: opts?.trainPolicy,
       });
     }
     this.metrics.dreamEpochs++;
 
-    const afterVal = this.evaluateValidationScore(valSlice);
+    const postTrainVal = this.evaluateValidationScore(valSlice);
     const beforeScore = beforeVal.latentMse + beforeVal.hazardBce * 0.7 - beforeVal.bcAcc * 0.4;
-    const afterScore = afterVal.latentMse + afterVal.hazardBce * 0.7 - afterVal.bcAcc * 0.4;
-    const regressed = afterScore > beforeScore + 0.08;
+    const afterScore = postTrainVal.latentMse + postTrainVal.hazardBce * 0.7 - postTrainVal.bcAcc * 0.4;
+    const regressed = !opts?.disableRollback && afterScore > beforeScore + 0.08;
     if (regressed) {
       this.restoreWeights(beforeSnap);
     }
@@ -1024,7 +1064,8 @@ export class SeedJepaBrain {
       improved: !regressed && afterScore < beforeScore,
       rolledBack: regressed,
       beforeVal,
-      afterVal: regressed ? beforeVal : afterVal,
+      postTrainVal,
+      afterVal: regressed ? beforeVal : postTrainVal,
     };
   }
 }

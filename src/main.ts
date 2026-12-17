@@ -554,70 +554,88 @@ async function bootstrap() {
         : '0.11M 고양이 AI 무한 자율 돌파 랭킹 · 랭커 두뇌(.brain)를 불러와 같은 시드에서 직접 관전·대결합니다';
     btnLbPlayDaily.textContent = `오늘의 시드 (#${dailySeed}) 도전`;
 
+    lbList.textContent = '';
     if (runs.length === 0) {
-      lbList.innerHTML = `<div class="lb-empty">아직 등록된 기록이 없습니다. 고양이 AI를 훈련해 첫 1위 기록을 남겨 보세요!</div>`;
+      const emptyEl = document.createElement('div');
+      emptyEl.className = 'lb-empty';
+      emptyEl.textContent = '아직 등록된 기록이 없습니다. 고양이 AI를 훈련해 첫 1위 기록을 남겨 보세요!';
+      lbList.appendChild(emptyEl);
     } else {
-      lbList.innerHTML = runs
-        .map((r, idx) => {
-          const rank = idx + 1;
-          const isTop = rank <= 3;
-          const metaTxt = `구역 ${r.sectors} · ${r.distance_m}m · 보스 ${r.bosses} · ${Number(r.avg_plan_ms || 2.1).toFixed(1)}ms`;
-          const btnHtml = r.has_brain
-            ? `<button type="button" class="lb-battle-btn" data-battle-run="${r.id}" data-battle-seed="${r.seed}" data-battle-nick="${r.nickname.replace(/"/g, '&quot;')}">이 AI 관전</button>`
-            : `<button type="button" class="lb-battle-btn" data-race-seed="${r.seed}">시드 대결</button>`;
-          return `
-            <div class="lb-row${isTop ? ' is-top' : ''}">
-              <span class="lb-rank">#${rank}</span>
-              <span class="lb-nick">${r.nickname}</span>
-              <span class="lb-meta">${metaTxt}</span>
-              <span class="lb-score">${r.score.toLocaleString()}</span>
-              ${btnHtml}
-            </div>
-          `;
-        })
-        .join('');
+      runs.forEach((r, idx) => {
+        const rank = idx + 1;
+        const row = document.createElement('div');
+        row.className = rank <= 3 ? 'lb-row is-top' : 'lb-row';
 
-      lbList.querySelectorAll<HTMLButtonElement>('[data-battle-run]').forEach((btn) => {
-        btn.onclick = async () => {
-          const runId = btn.dataset.battleRun!;
-          const seed = Number(btn.dataset.battleSeed) || dailySeed;
-          const nick = btn.dataset.battleNick || '랭커';
-          btn.disabled = true;
-          btn.textContent = '불러오는 중...';
-          const dl = await downloadSharedBrain(runId);
-          if (!dl.ok || !dl.bytes) {
-            btn.disabled = false;
-            btn.textContent = '실패';
-            showToast('두뇌 다운로드 실패', dl.error, '#ff7a90', 2400);
-            return;
-          }
-          const imp = await game.ai.importBrainBytes(dl.bytes);
-          if (!imp.ok) {
-            btn.disabled = false;
-            btn.textContent = '오류';
-            showToast('두뇌 검증 실패', imp.error, '#ff7a90', 2400);
-            return;
-          }
-          closeAllModals();
-          titleOverlay.classList.add('hidden');
-          showToast(`${nick}의 0.11M 고양이 두뇌 장착!`, `동일 시드 #${seed} 자율 돌파 관전`, '#80ffdb', 2600);
-          game.startGraduationTrial(seed, 'standard', false, {
-            endless: true,
-            boardKey: activeLbBoard === 'daily' ? daily.boardKey : 'endless',
-          });
-        };
-      });
+        const rankEl = document.createElement('span');
+        rankEl.className = 'lb-rank';
+        rankEl.textContent = `#${rank}`;
 
-      lbList.querySelectorAll<HTMLButtonElement>('[data-race-seed]').forEach((btn) => {
-        btn.onclick = () => {
-          const seed = Number(btn.dataset.raceSeed) || dailySeed;
-          closeAllModals();
-          titleOverlay.classList.add('hidden');
-          game.startGraduationTrial(seed, 'standard', false, {
-            endless: true,
-            boardKey: activeLbBoard === 'daily' ? daily.boardKey : 'endless',
-          });
-        };
+        const nickEl = document.createElement('span');
+        nickEl.className = 'lb-nick';
+        nickEl.textContent = r.nickname;
+
+        const metaEl = document.createElement('span');
+        metaEl.className = 'lb-meta';
+        metaEl.textContent = `구역 ${r.sectors} · ${r.distance_m}m · 보스 ${r.bosses} · ${Number(r.avg_plan_ms || 2.1).toFixed(1)}ms`;
+
+        const scoreEl = document.createElement('span');
+        scoreEl.className = 'lb-score';
+        scoreEl.textContent = r.score.toLocaleString();
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'lb-battle-btn';
+
+        if (r.has_brain) {
+          btn.textContent = '이 AI 관전';
+          btn.dataset.battleRun = r.id;
+          btn.dataset.battleSeed = String(r.seed);
+          btn.dataset.battleNick = r.nickname;
+          btn.onclick = async () => {
+            const runId = btn.dataset.battleRun!;
+            const seed = Number(btn.dataset.battleSeed) || dailySeed;
+            const nick = btn.dataset.battleNick || '랭커';
+            btn.disabled = true;
+            btn.textContent = '불러오는 중...';
+            const dl = await downloadSharedBrain(runId);
+            if (!dl.ok || !dl.bytes) {
+              btn.disabled = false;
+              btn.textContent = '실패';
+              showToast('두뇌 다운로드 실패', dl.error, '#ff7a90', 2400);
+              return;
+            }
+            // Ephemeral Spectator Mode: NEVER overwrites the player's own IndexedDB trained brain!
+            const imp = await game.ai.loadSpectatorBrainBytes(dl.bytes);
+            if (!imp.ok) {
+              btn.disabled = false;
+              btn.textContent = '오류';
+              showToast('두뇌 검증 실패', imp.error, '#ff7a90', 2400);
+              return;
+            }
+            closeAllModals();
+            titleOverlay.classList.add('hidden');
+            showToast(`${nick}의 0.11M 고양이 두뇌 관전`, `동일 시드 #${seed} (내 두뇌는 안전 보존됨)`, '#80ffdb', 2600);
+            game.startGraduationTrial(seed, 'standard', false, {
+              endless: true,
+              boardKey: activeLbBoard === 'daily' ? daily.boardKey : 'endless',
+            });
+          };
+        } else {
+          btn.textContent = '시드 대결';
+          btn.dataset.raceSeed = String(r.seed);
+          btn.onclick = () => {
+            const seed = Number(btn.dataset.raceSeed) || dailySeed;
+            closeAllModals();
+            titleOverlay.classList.add('hidden');
+            game.startGraduationTrial(seed, 'standard', false, {
+              endless: true,
+              boardKey: activeLbBoard === 'daily' ? daily.boardKey : 'endless',
+            });
+          };
+        }
+
+        row.append(rankEl, nickEl, metaEl, scoreEl, btn);
+        lbList.appendChild(row);
       });
     }
 
@@ -1418,9 +1436,9 @@ async function bootstrap() {
     btnLbSubmit.disabled = true;
     btnLbSubmit.textContent = '등록 중...';
     let rawBytes: Uint8Array | undefined;
-    if (lbShareBrainCheck.checked) {
-      const exp = await game.ai.exportBrainBytes(nick);
-      rawBytes = exp.bytes;
+    if (lbShareBrainCheck.checked && !game.ai.isSpectatingSharedBrain) {
+      // Compact Int16-quantized v2 .brain (~220-255 KB gzipped -> reliably fits D1 upload budget!)
+      rawBytes = game.ai.exportShareBrainBytes(nick);
     }
     const res = await submitLeaderboardRun({
       board: sum.boardKey,
@@ -1439,8 +1457,13 @@ async function bootstrap() {
     lbSubmitMsg.classList.remove('hidden');
     if (res.ok) {
       btnLbSubmit.textContent = `#${res.rank} 등록 완료 ✓`;
+      const shareTag = res.brainSaved
+        ? ' · .brain 공유 저장됨'
+        : res.brainNote
+          ? ` · ${res.brainNote}`
+          : '';
       lbSubmitMsg.textContent = res.online
-        ? `글로벌 #${res.rank}위 등록 완료 (${res.score.toLocaleString()}점${lbShareBrainCheck.checked ? ' · .brain 공유됨' : ''})`
+        ? `글로벌 #${res.rank}위 등록 완료 (${res.score.toLocaleString()}점${shareTag})`
         : `로컬 #${res.rank}위 저장됨 (라이브 배포에서 글로벌 연동)`;
     } else {
       btnLbSubmit.disabled = false;
@@ -1481,6 +1504,10 @@ async function bootstrap() {
   document.getElementById('btn-hud-map')!.onclick = (e) => {
     blurBtn(e);
     if (!game.inGame || game.room.isGym) return;
+    if (game.trialMode !== 'none') {
+      showToast('무한 자율 트라이얼 진행 중', '절차 생성 지형에서는 본편 지도가 비활성화됩니다', '#ffe88c', 1800);
+      return;
+    }
     game.setPaused(true);
     openIllustratedWorldMap(game.save);
   };
@@ -1511,6 +1538,10 @@ async function bootstrap() {
   document.getElementById('btn-mobile-map')!.onclick = (e) => {
     blurBtn(e);
     if (!game.inGame || game.room.isGym) return;
+    if (game.trialMode !== 'none') {
+      showToast('무한 자율 트라이얼 진행 중', '절차 생성 지형에서는 본편 지도가 비활성화됩니다', '#ffe88c', 1800);
+      return;
+    }
     game.setPaused(true);
     openIllustratedWorldMap(game.save);
   };
