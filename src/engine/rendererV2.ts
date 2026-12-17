@@ -670,14 +670,25 @@ export class WorldRendererV2 {
                   ? 0xd8ecff
                   : 0x7be0d4;
           const cliffGfx = new PIXI.Graphics();
-          cliffGfx.roundRect(2, 16, Math.max(8, p.w - 4), Math.max(12, p.h - 16), 8).fill({ color: cliffCol, alpha: underwater ? 0.62 : 0.95 });
-          // Crisp vertical cliff-edge contour lines so players immediately read climbable solid wall faces!
+          const isTallClimbWall = p.h > 280 && p.w < 260;
+          // Organic tapered dark shadow bedrock underneath floating islands (ZERO neon wireframe cyan box lines!)
           cliffGfx
-            .moveTo(3, 18)
-            .lineTo(3, p.h - 8)
-            .moveTo(p.w - 3, 18)
-            .lineTo(p.w - 3, p.h - 8)
-            .stroke({ width: 2.0, color: edgeCol, alpha: underwater ? 0.2 : 0.34, cap: 'round' });
+            .poly([
+              6, 18,
+              p.w - 6, 18,
+              p.w - (isTallClimbWall ? 3 : 12), p.h - 4,
+              isTallClimbWall ? 3 : 12, p.h - 4,
+            ])
+            .fill({ color: cliffCol, alpha: underwater ? 0.45 : isTallClimbWall ? 0.92 : 0.72 });
+          if (isTallClimbWall) {
+            // Subtle bioluminescent grip veins ONLY on genuinely tall wall-jump columns
+            cliffGfx
+              .moveTo(4, 24)
+              .lineTo(4, p.h - 14)
+              .moveTo(p.w - 4, 24)
+              .lineTo(p.w - 4, p.h - 14)
+              .stroke({ width: 1.6, color: edgeCol, alpha: underwater ? 0.14 : 0.24, cap: 'round' });
+          }
           holder.addChild(cliffGfx);
           const strataStep = 115;
           for (let dy = 88; dy < p.h - 28; dy += strataStep) {

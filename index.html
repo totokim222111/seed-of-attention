@@ -63,22 +63,48 @@
         </div>
       </section>
 
-      <!-- Minimalist Diegetic Game HUD (Zero web cards, zero permanent bottom table, 85%+ open canvas!) -->
+      <!-- Diegetic Fantasy Game HUD (Spirit Medallion Crest + Angled Vitality Blades + SVG Game Runes) -->
       <div id="hud" class="hud hidden">
         <div class="hud-top-left">
-          <div class="vital-bars">
-            <div class="bar-track hp-track" aria-label="생명력">
-              <div id="hud-hp-fill" class="bar-fill hp-fill"></div>
+          <div class="hud-vital-crest">
+            <div class="spirit-medallion" aria-hidden="true">
+              <svg viewBox="0 0 44 44" class="medallion-svg">
+                <circle cx="22" cy="22" r="19.5" class="medallion-bg" />
+                <circle cx="22" cy="22" r="17.5" class="medallion-track" />
+                <circle
+                  id="hud-jepa-ring"
+                  cx="22"
+                  cy="22"
+                  r="17.5"
+                  class="medallion-ring"
+                  stroke-dasharray="110"
+                  stroke-dashoffset="110"
+                />
+                <!-- Subtle stylized Luminous Spirit Cat silhouette crest -->
+                <path
+                  d="M15.5 19.5L14 13.5l5 3.3a8.2 8.2 0 0 1 6 0l5-3.3-1.5 6a7.3 7.3 0 0 1-13 0Z"
+                  class="medallion-cat"
+                />
+                <circle cx="19.3" cy="22.2" r="1.15" class="medallion-eye" />
+                <circle cx="24.7" cy="22.2" r="1.15" class="medallion-eye" />
+              </svg>
             </div>
-            <div class="bar-track focus-track" aria-label="공명">
-              <div id="hud-focus-fill" class="bar-fill focus-fill"></div>
+            <div class="vital-stack">
+              <div class="vital-bars">
+                <div class="bar-track hp-track" aria-label="생명력">
+                  <div id="hud-hp-fill" class="bar-fill hp-fill"></div>
+                </div>
+                <div class="bar-track focus-track" aria-label="공명">
+                  <div id="hud-focus-fill" class="bar-fill focus-fill"></div>
+                </div>
+              </div>
+              <!-- Frameless 1-line Live JEPA Neural Pulse (Real 48D Latent Wave + 0.11M Latency) -->
+              <div id="hud-jepa-pulse" class="hud-jepa-pulse" aria-label="실시간 JEPA 뇌 파형">
+                <canvas id="jepa-latent-canvas" width="76" height="14"></canvas>
+                <span id="jepa-pulse-pct" class="jepa-pulse-pct">JEPA 0%</span>
+                <span id="jepa-pulse-spec" class="jepa-pulse-spec">0.11M · 0 스텝</span>
+              </div>
             </div>
-          </div>
-          <!-- Frameless 1-line Live JEPA Neural Pulse (Real 48D Latent Wave + 0.11M Latency) -->
-          <div id="hud-jepa-pulse" class="hud-jepa-pulse" aria-label="실시간 JEPA 뇌 파형">
-            <canvas id="jepa-latent-canvas" width="76" height="14"></canvas>
-            <span id="jepa-pulse-pct" class="jepa-pulse-pct">JEPA 0%</span>
-            <span id="jepa-pulse-spec" class="jepa-pulse-spec">0.11M · 0 스텝</span>
           </div>
           <div class="hud-meta-row">
             <span id="hud-room" class="hud-room">태초의 연못</span>
@@ -113,18 +139,34 @@
         </div>
 
         <div class="hud-top-right ui-interactive">
-          <div class="hud-mobile-corner" aria-label="모바일 빠른 메뉴">
-            <button id="btn-mobile-map" class="hud-micro-btn" type="button" aria-label="지도 열기">지도</button>
-            <button id="btn-mobile-pause" class="hud-micro-btn" type="button" aria-label="일시정지 메뉴">메뉴</button>
+          <div class="hud-mobile-corner" aria-label="모바일 게임 메뉴">
+            <button id="btn-mobile-map" class="hud-rune-btn" type="button" tabindex="-1" aria-label="지도 열기">
+              <svg viewBox="0 0 24 24" class="hud-rune-ico" aria-hidden="true">
+                <path d="M12 3.2 14.3 9.7 20.8 12l-6.5 2.3L12 20.8l-2.3-6.5L3.2 12l6.5-2.3Z" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" />
+                <circle cx="12" cy="12" r="1.8" fill="currentColor" />
+              </svg>
+            </button>
+            <button id="btn-mobile-pause" class="hud-rune-btn" type="button" tabindex="-1" aria-label="일시정지 메뉴">
+              <svg viewBox="0 0 24 24" class="hud-rune-ico" aria-hidden="true">
+                <path d="M9 6.5v11M15 6.5v11" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" />
+              </svg>
+            </button>
           </div>
-          <div id="hud-minimap-wrap" class="hud-minimap-wrap" role="button" tabindex="0" aria-label="미니맵 (누르면 전체 지도 열기)">
+          <div id="hud-minimap-wrap" class="hud-minimap-wrap" role="button" tabindex="-1" aria-label="미니맵 (누르면 전체 지도 열기)">
             <canvas id="hud-minimap" width="184" height="92"></canvas>
             <div class="minimap-footer">
               <span id="minimap-room-label">태초의 연못</span>
               <span class="minimap-actions">
-                <button id="btn-hud-map" class="hud-micro-btn" type="button" aria-label="전체 지도">M</button>
-                <button id="btn-hud-mute" class="hud-micro-btn" type="button" aria-label="소리 전환">음</button>
-                <button id="btn-hud-pause" class="hud-micro-btn" type="button" aria-label="메뉴">Esc</button>
+                <button id="btn-hud-map" class="hud-glyph-btn" type="button" tabindex="-1" aria-label="전체 지도" title="지도 (M)">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.6 12 8l5.4 2-5.4 2-2 5.4-2-5.4-5.4-2 5.4-2Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+                </button>
+                <button id="btn-hud-mute" class="hud-glyph-btn" type="button" tabindex="-1" aria-label="소리 전환" title="소리">
+                  <svg viewBox="0 0 20 20" class="ico-sound-on" aria-hidden="true"><path d="M3.5 8h3l4-3.3v10.6L6.5 12h-3Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13.3 7.2a4 4 0 0 1 0 5.6M15.4 5a7 7 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg>
+                  <svg viewBox="0 0 20 20" class="ico-sound-off" aria-hidden="true"><path d="M3.5 8h3l4-3.3v10.6L6.5 12h-3Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13 7.5 17 12.5M17 7.5 13 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                </button>
+                <button id="btn-hud-pause" class="hud-glyph-btn" type="button" tabindex="-1" aria-label="메뉴" title="메뉴 (Esc)">
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7.5 5v10M12.5 5v10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                </button>
               </span>
             </div>
           </div>
@@ -447,46 +489,60 @@
         </div>
       </div>
 
-      <!-- Mobile Touch Controls (Floating Analog Stick + 3-Button Arc) -->
+      <!-- Game-Native Diegetic Mobile Touch Controls (Non-focusable Floating Spirit Stick + Sculpted Rune Arc) -->
       <div id="touch-controls" class="touch-controls hidden ui-interactive" aria-label="모바일 터치 조작">
         <div id="touch-stick-zone" class="touch-stick-zone" aria-label="이동 조이스틱 영역">
           <div id="stick-base" class="stick-base">
             <div id="stick-ring-glow" class="stick-ring-glow"></div>
-            <div id="stick-down-cue" class="stick-down-cue" aria-hidden="true">▼</div>
+            <div id="stick-down-cue" class="stick-down-cue" aria-hidden="true"></div>
             <div id="stick-knob" class="stick-knob"></div>
           </div>
         </div>
 
         <div class="touch-arc-cluster" aria-label="행동 버튼">
-          <button id="tbtn-heal" class="tbtn tbtn-heal hidden" data-touch="heal" type="button" aria-label="집중 치유">
-            <svg viewBox="0 0 24 24" class="tbtn-ico" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
-            <span class="tbtn-lbl">치유</span>
-          </button>
+          <div id="tbtn-heal" class="tbtn tbtn-heal hidden" role="button" tabindex="-1" data-touch="heal" aria-label="집중 치유">
+            <svg viewBox="0 0 28 28" class="tbtn-ico" aria-hidden="true">
+              <path d="M14 5.5c3.2 4.8 6 8.3 6 11.7a6 6 0 0 1-12 0c0-3.4 2.8-6.9 6-11.7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+              <path d="M14 14v5M11.5 16.5h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </div>
 
-          <button id="tbtn-interact" class="tbtn tbtn-interact hidden" data-touch="interact" type="button" aria-label="상호작용">
-            <svg viewBox="0 0 24 24" class="tbtn-ico" aria-hidden="true"><circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/></svg>
-            <span class="tbtn-lbl">확인</span>
-          </button>
+          <div id="tbtn-interact" class="tbtn tbtn-interact hidden" role="button" tabindex="-1" data-touch="interact" aria-label="물거울 교감">
+            <svg viewBox="0 0 28 28" class="tbtn-ico" aria-hidden="true">
+              <path d="M14 5.5c2.2 3.3 3.2 5.9 3.2 8.2a3.2 3.2 0 1 1-6.4 0c0-2.3 1-4.9 3.2-8.2Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" />
+              <path d="M7.2 15.8c2.4 0 4.6 1.5 6.8 3.6 2.2-2.1 4.4-3.6 6.8-3.6-1 3.5-3.6 5.8-6.8 6.4-3.2-.6-5.8-2.9-6.8-6.4Z" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" />
+            </svg>
+          </div>
 
-          <button id="tbtn-bash" class="tbtn tbtn-bash hidden" data-touch="echo" type="button" aria-label="배시">
-            <svg viewBox="0 0 24 24" class="tbtn-ico" aria-hidden="true"><path d="M5 19L19 5M12 5h7v7M5 12v7h7" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <div id="tbtn-bash" class="tbtn tbtn-bash hidden" role="button" tabindex="-1" data-touch="echo" aria-label="배시">
+            <svg viewBox="0 0 28 28" class="tbtn-ico" aria-hidden="true">
+              <circle cx="14" cy="14" r="3.4" fill="currentColor" />
+              <path d="M6.5 21.5 21.5 6.5M14.5 6.5h7v7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
             <span class="tbtn-lbl">배시</span>
-          </button>
+          </div>
 
-          <button class="tbtn tbtn-dash" data-touch="dash" type="button" aria-label="대시">
-            <svg viewBox="0 0 24 24" class="tbtn-ico" aria-hidden="true"><path d="M4 12h12m-4-5 6 5-6 5M3 8h5M3 16h6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span class="tbtn-lbl">대시</span>
-          </button>
+          <div class="tbtn tbtn-dash" role="button" tabindex="-1" data-touch="dash" aria-label="대시">
+            <svg viewBox="0 0 28 28" class="tbtn-ico" aria-hidden="true">
+              <path d="M4.5 14h15.5M14.5 8.5 20.5 14l-6 5.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M6.5 9.5h5.5M6.5 18.5h7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" opacity="0.72" />
+            </svg>
+          </div>
 
-          <button class="tbtn tbtn-jump" data-touch="jump" type="button" aria-label="점프">
-            <svg viewBox="0 0 24 24" class="tbtn-ico" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span class="tbtn-lbl">점프</span>
-          </button>
+          <div class="tbtn tbtn-jump" role="button" tabindex="-1" data-touch="jump" aria-label="점프">
+            <svg viewBox="0 0 28 28" class="tbtn-ico" aria-hidden="true">
+              <path d="M7.5 16.5 14 9.5l6.5 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M10.2 20.5 14 16.5l3.8 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.65" />
+            </svg>
+          </div>
 
-          <button class="tbtn tbtn-attack" data-touch="pulse" type="button" aria-label="공격">
-            <svg viewBox="0 0 24 24" class="tbtn-ico" aria-hidden="true"><path d="M5 19c4-1 10-7 14-14-1 5-4 10-9 13l-5 1Z" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round"/><path d="M13 6l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            <span class="tbtn-lbl">공격</span>
-          </button>
+          <div class="tbtn tbtn-attack" role="button" tabindex="-1" data-touch="pulse" aria-label="공격">
+            <svg viewBox="0 0 28 28" class="tbtn-ico" aria-hidden="true">
+              <path d="M6.5 21.5c5.8-1.4 11.4-7 15.2-15.2-1.1 6.2-4.6 11.4-10.4 14.5l-4.8.7Z" fill="currentColor" opacity="0.22" />
+              <path d="M6.5 21.5c5.8-1.4 11.4-7 15.2-15.2-1.1 6.2-4.6 11.4-10.4 14.5l-4.8.7Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+              <path d="M13 7.5c2.2 1.8 4.4 4 6.2 6.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity="0.78" />
+            </svg>
+          </div>
         </div>
       </div>
     </div>

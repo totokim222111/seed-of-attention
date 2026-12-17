@@ -18,6 +18,7 @@ export interface UiNavCallbacks {
 
 const OVERLAY_PRIORITY = [
   '#newgame-confirm-modal',
+  '#leaderboard-modal',
   '#trial-fail-modal',
   '#independence-ending-modal',
   '#upgrade-modal',
@@ -48,6 +49,7 @@ export class UniversalUiNavigator {
     this.callbacks = callbacks;
     window.addEventListener('keydown', this.onKeyDown, { capture: true });
     window.addEventListener('keyup', this.onKeyUp, { capture: true });
+    window.addEventListener('pointerdown', this.onPointerDown, { passive: true, capture: true });
     window.addEventListener('mousemove', this.onMouseMove, { passive: true });
     window.addEventListener('blur', this.onWindowBlur);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
@@ -76,6 +78,7 @@ export class UniversalUiNavigator {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('keydown', this.onKeyDown, { capture: true });
     window.removeEventListener('keyup', this.onKeyUp, { capture: true });
+    window.removeEventListener('pointerdown', this.onPointerDown, { capture: true });
     window.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('blur', this.onWindowBlur);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
@@ -95,6 +98,7 @@ export class UniversalUiNavigator {
 
   public syncFocus(preferred?: HTMLElement | null): void {
     const overlay = this.getTopOverlay();
+    document.body.classList.toggle('ui-modal-open', Boolean(overlay));
     if (!overlay) {
       this.clearFocus();
       this.lastOverlayId = '';
@@ -127,9 +131,16 @@ export class UniversalUiNavigator {
   }
 
   private clearFocus(): void {
-    if (this.focusedEl) {
-      this.focusedEl.classList.remove('ui-focus');
-      this.focusedEl = null;
+    document.querySelectorAll('.ui-focus').forEach((node) => node.classList.remove('ui-focus'));
+    this.focusedEl = null;
+    document.body.classList.remove('ui-nav-kbd');
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body && active.tagName !== 'INPUT') {
+      try {
+        active.blur();
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -145,7 +156,10 @@ export class UniversalUiNavigator {
       } catch {
         // ignore
       }
-      if (playSfx) this.callbacks.onFocusMoveSfx?.();
+      if (playSfx) {
+        document.body.classList.add('ui-nav-kbd');
+        this.callbacks.onFocusMoveSfx?.();
+      }
     }
   }
 
@@ -229,6 +243,23 @@ export class UniversalUiNavigator {
     requestAnimationFrame(() => this.syncFocus());
   }
 
+  private onPointerDown = (e: PointerEvent): void => {
+    document.body.classList.remove('ui-nav-kbd');
+    if (!this.getTopOverlay()) {
+      const target = e.target as HTMLElement | null;
+      if (!target || target.tagName !== 'INPUT') {
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active !== document.body) {
+          try {
+            active.blur();
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+  };
+
   private onMouseMove = (): void => {
     // Allow mouse hover freely without fighting keyboard focus ring
   };
@@ -241,6 +272,9 @@ export class UniversalUiNavigator {
     this.setDevice('keyboard');
     const overlay = this.getTopOverlay();
     if (!overlay) return;
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
+      document.body.classList.add('ui-nav-kbd');
+    }
 
     const code = e.code;
     this.heldNavKeys.add(code);
@@ -411,6 +445,10 @@ export class UniversalUiNavigator {
     if (curId !== this.lastOverlayId) {
       this.lastOverlayId = curId;
       this.syncFocus();
+    }
+    if (!overlay && document.body.classList.contains('ui-modal-open')) {
+      document.body.classList.remove('ui-modal-open', 'ui-nav-kbd');
+      this.clearFocus();
     }
 
     // Continuous Keyboard WASD panning inside World Map modal (Arrows step cleanly between visited nodes!)

@@ -28,13 +28,22 @@ async function bootstrap() {
   const mount = document.getElementById('canvas-mount')!;
   const app = new PIXI.Application();
   await app.init({
-    resizeTo: window,
+    resizeTo: mount,
     backgroundColor: 0x040b14,
     antialias: true,
     resolution: Math.min(window.devicePixelRatio || 1, 2),
     autoDensity: true,
   });
   mount.appendChild(app.canvas);
+  const syncCanvasViewport = () => {
+    try {
+      app.resize();
+    } catch {
+      // ignore
+    }
+  };
+  window.addEventListener('orientationchange', () => setTimeout(syncCanvasViewport, 120));
+  window.visualViewport?.addEventListener('resize', syncCanvasViewport);
 
   // DOM Elements
   const titleOverlay = document.getElementById('title-overlay')!;
@@ -54,6 +63,7 @@ async function bootstrap() {
   const hud = document.getElementById('hud')!;
   const hudHpFill = document.getElementById('hud-hp-fill')!;
   const hudFocusFill = document.getElementById('hud-focus-fill')!;
+  const hudJepaRing = document.getElementById('hud-jepa-ring');
   const hudBytes = document.getElementById('hud-bytes')!;
   const hudHeroName = document.getElementById('hud-hero-name')!;
   const hudRoom = document.getElementById('hud-room')!;
@@ -329,6 +339,16 @@ async function bootstrap() {
     endingModal.classList.add('hidden');
     trialFailModal.classList.add('hidden');
     indEndingModal.classList.add('hidden');
+    document.querySelectorAll('.ui-focus').forEach((n) => n.classList.remove('ui-focus'));
+    document.body.classList.remove('ui-modal-open', 'ui-nav-kbd');
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== document.body) {
+      try {
+        active.blur();
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const showStoryWhisper = (speaker: string, line: string) => {
@@ -394,8 +414,11 @@ async function bootstrap() {
   const renderDevicePrompts = (dev: ControllerFamily, _isTrialRunning: boolean) => {
     const mapKey = dev === 'xbox' ? 'View' : dev === 'playstation' ? 'Share' : dev === 'nintendo' ? '−' : 'M';
     const menuKey = dev === 'xbox' ? 'Menu' : dev === 'playstation' ? 'Opt' : dev === 'nintendo' ? '+' : 'Esc';
-    btnHudMap.textContent = mapKey;
-    btnHudPause.textContent = menuKey;
+    // Preserve bespoke SVG icon glyphs inside desktop minimap buttons — update accessible tooltips only!
+    btnHudMap.title = `전체 지도 (${mapKey})`;
+    btnHudMap.setAttribute('aria-label', `전체 지도 (${mapKey})`);
+    btnHudPause.title = `일시정지 메뉴 (${menuKey})`;
+    btnHudPause.setAttribute('aria-label', `일시정지 메뉴 (${menuKey})`);
     pauseControlsSummary.textContent = formatControlSummary(dev);
   };
 
@@ -652,6 +675,12 @@ async function bootstrap() {
       hudJepaPulse.classList.remove('hidden');
       jepaPulsePct.textContent = `JEPA ${h.ai.readinessPct}%`;
       jepaPulsePct.classList.toggle('is-ready', h.ai.readinessTier === 'ready' || isAuto);
+      if (hudJepaRing) {
+        const ringCirc = 110;
+        const pctClamped = Math.max(0, Math.min(100, h.ai.readinessPct));
+        hudJepaRing.style.strokeDashoffset = String(ringCirc * (1 - pctClamped / 100));
+        hudJepaRing.classList.toggle('is-ready', h.ai.readinessTier === 'ready' || isAuto);
+      }
       const msTxt =
         h.ai.lastPlanMs > 0.01
           ? `${h.ai.lastPlanMs.toFixed(1)}ms`
@@ -784,14 +813,6 @@ async function bootstrap() {
       hudBoss.classList.add('hidden');
     }
 
-    const cue = h.interactPrompt ?? h.contextualHint;
-    if (cue) {
-      hudBottomCue.textContent = cue;
-      hudBottomCue.classList.remove('hidden');
-    } else {
-      hudBottomCue.classList.add('hidden');
-    }
-
     const touchMode = game.save.settings.touchControls ?? 'auto';
     const isAutonomousSpectate = h.ai.trialMode === 'running' || h.ai.trialMode === 'handover';
     const showTouch =
@@ -799,6 +820,18 @@ async function bootstrap() {
       !h.paused &&
       !isAutonomousSpectate &&
       (touchMode === 'on' || (touchMode === 'auto' && game.input.isTouchUser));
+
+    const rawCue = h.interactPrompt ?? h.contextualHint;
+    const cue = rawCue && showTouch ? rawCue.replace(/^(확인|E|↑)\s*·\s*/u, '') : rawCue;
+    if (cue) {
+      hudBottomCue.textContent = cue;
+      hudBottomCue.classList.remove('hidden');
+      hudBriefHint.classList.add('is-suppressed');
+    } else {
+      hudBottomCue.classList.add('hidden');
+      hudBriefHint.classList.remove('is-suppressed');
+    }
+
     touchControls.classList.toggle('hidden', !showTouch);
     tbtnInteract.classList.toggle('hidden', !h.interactPrompt);
     const fKind = h.fActionKind;
@@ -1437,7 +1470,16 @@ async function bootstrap() {
     game.setPaused(true);
     openIllustratedWorldMap(game.save);
   };
-  document.getElementById('btn-hud-map')!.onclick = () => {
+  const blurBtn = (ev?: Event) => {
+    const el = (ev?.currentTarget ?? document.activeElement) as HTMLElement | null;
+    try {
+      el?.blur();
+    } catch {
+      // ignore
+    }
+  };
+  document.getElementById('btn-hud-map')!.onclick = (e) => {
+    blurBtn(e);
     if (!game.inGame || game.room.isGym) return;
     game.setPaused(true);
     openIllustratedWorldMap(game.save);
@@ -1453,21 +1495,27 @@ async function bootstrap() {
     game.setPaused(false);
     game.loadRoom(r.id, r.shrine.x, r.shrine.y - 10, true);
   };
-  document.getElementById('btn-hud-mute')!.onclick = () => {
+  const btnHudMute = document.getElementById('btn-hud-mute')!;
+  btnHudMute.classList.toggle('is-muted', game.audio.isMuted());
+  btnHudMute.onclick = (e) => {
+    blurBtn(e);
     const next = !game.audio.isMuted();
     game.applySettings({ muted: next });
-    document.getElementById('btn-hud-mute')!.textContent = next ? '무' : '음';
+    btnHudMute.classList.toggle('is-muted', next);
   };
-  document.getElementById('btn-hud-pause')!.onclick = () => {
+  document.getElementById('btn-hud-pause')!.onclick = (e) => {
+    blurBtn(e);
     game.setPaused(true);
     openPauseOverlay();
   };
-  document.getElementById('btn-mobile-map')!.onclick = () => {
+  document.getElementById('btn-mobile-map')!.onclick = (e) => {
+    blurBtn(e);
     if (!game.inGame || game.room.isGym) return;
     game.setPaused(true);
     openIllustratedWorldMap(game.save);
   };
-  document.getElementById('btn-mobile-pause')!.onclick = () => {
+  document.getElementById('btn-mobile-pause')!.onclick = (e) => {
+    blurBtn(e);
     game.setPaused(true);
     openPauseOverlay();
   };
@@ -1804,8 +1852,8 @@ async function bootstrap() {
   touchStickZone.addEventListener('pointerup', endStickIfMatches);
   touchStickZone.addEventListener('pointercancel', endStickIfMatches);
 
-  // Thumb-Arc Multi-Touch Action Buttons (Independent pointerId capture — zero dropped holds!)
-  document.querySelectorAll<HTMLButtonElement>('[data-touch]').forEach((btn) => {
+  // Thumb-Arc Multi-Touch Action Pads (Non-focusable div[role=button], independent pointerId capture!)
+  document.querySelectorAll<HTMLElement>('[data-touch]').forEach((btn) => {
     const act = btn.dataset.touch!;
     const activeIds = new Set<number>();
 
