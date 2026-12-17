@@ -1,0 +1,11 @@
+name = "seed-of-attention"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "dist"
+
+# Create your own D1 DB:
+#   npx wrangler d1 create seed-of-attention-lb
+#   npx wrangler d1 execute seed-of-attention-lb --remote --file=db/schema.sql
+[[d1_databases]]
+binding = "DB"
+database_name = "seed-of-attention-lb"
+database_id = "YOUR_D1_DATABASE_ID"

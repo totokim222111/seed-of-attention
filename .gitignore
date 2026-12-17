@@ -1,0 +1,10 @@
+node_modules/
+dist/
+qa/
+production/foley/*.mp4
+production/foley/_tmp_*.wav
+production/voice/*.wav
+audio_renders/*.wav
+audio_renders/*.log
+.DS_Store
+.tmp_test_build/
