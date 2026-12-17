@@ -542,7 +542,7 @@ export class WorldRendererV2 {
         return;
       }
 
-      const isOne = p.kind === 'oneway' || p.kind === 'sleeping_root' || p.kind === 'crumble';
+      const isOne = p.kind === 'oneway' || p.kind === 'moving' || p.kind === 'sleeping_root' || p.kind === 'crumble';
 
       // Dedicated Painterly Vertical Wall-Jump Pillar (e.g., m2_sluice chimney columns — 100% visible & unmistakably climbable!)
       if (!isOne && p.h > p.w * 1.6 && p.w <= 110) {
@@ -596,12 +596,12 @@ export class WorldRendererV2 {
         const maxSegW = isOne ? 290 : isContinuousGround ? 235 : 300;
         const segCount = Math.max(1, Math.ceil(spanLen / maxSegW));
         const segW = spanLen / segCount;
-        // Continuous wide grounds get tapered bedrock base + generous 1.46x overlapping caps (ZERO cookie-cutter V seams!)
+        // Flush painted edges: overlap ONLY interior seams, NEVER fake +22px overhanging ledges past collision!
         const drawW = isContinuousGround
           ? segW * 1.46
           : segCount > 1
-            ? segW * 1.24
-            : Math.max(segW * 1.08, 72);
+            ? segW * 1.08
+            : Math.max(spanLen * 1.01, 64);
         const naturalRatio = paintedTex.height / Math.max(1, paintedTex.width);
         const targetH = isOne
           ? room.biome <= 3
@@ -687,7 +687,11 @@ export class WorldRendererV2 {
               sub.anchor.set(0.5, 0.25);
               const flip = (idx + s + Math.floor(dy / strataStep)) % 2 === 0 ? -1 : 1;
               sub.scale.set((drawW * 0.96 / Math.max(1, paintedTex.width)) * flip, (targetH * 0.92) / Math.max(1, paintedTex.height));
-              sub.position.set((s + 0.5) * segW, dy);
+              const subPosX =
+                segCount === 1
+                  ? spanLen * 0.5
+                  : drawW * 0.48 + (s / (segCount - 1)) * Math.max(0, spanLen - drawW * 0.96);
+              sub.position.set(subPosX, dy);
               sub.tint = depthRatio > 0.5 ? 0x3b5866 : 0x527585;
               sub.alpha = underwater ? 0.44 : 0.85;
               holder.addChild(sub);
@@ -707,7 +711,12 @@ export class WorldRendererV2 {
           const flip = (idx + s) % 2 === 1 && segCount > 1 ? -1 : 1;
           sp.scale.set(sx * flip, sy);
           const yOff = isContinuousGround ? seedVar * 2.4 : 0;
-          sp.position.set((s + 0.5) * segW, yOff);
+          const posX = isContinuousGround
+            ? (s + 0.5) * segW
+            : segCount === 1
+              ? spanLen * 0.5
+              : drawW * 0.5 + (s / (segCount - 1)) * Math.max(0, spanLen - drawW);
+          sp.position.set(posX, yOff);
           sp.tint = biomeTint;
           if (underwater) sp.alpha = 0.52;
           holder.addChild(sp);

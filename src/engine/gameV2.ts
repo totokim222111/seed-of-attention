@@ -1290,6 +1290,7 @@ export class GameV2 {
         w: p.w,
         h: p.h,
         oneway: p.kind === 'oneway' || p.kind === 'moving' || p.kind === 'sleeping_root' || p.kind === 'crumble',
+        noDropThrough: p.kind === 'moving' || p.kind === 'sleeping_root',
         slopeLeftY: p.slopeLeftY,
         slopeRightY: p.slopeRightY,
       });
@@ -1407,14 +1408,28 @@ export class GameV2 {
       return;
     }
 
-    // Update moving & crumbling platforms (works for both room defaults AND Boss Phase-2 shifted terrain!)
+    // Update moving & crumbling platforms WITH TRUE PLAYER CARRY (zero slipping off moving islands!)
     for (let i = 0; i < this.activePlatforms.length; i++) {
       const p = this.activePlatforms[i];
       const base = this.activePlatformBases[i] ?? this.room.platforms[i];
       if (p.kind === 'moving' && base) {
+        const oldX = p.x;
+        const oldY = p.y;
         const sp = p.moveSpeed ?? 1.4;
         if (p.moveX) p.x = base.x + Math.sin(this.elapsed * sp) * p.moveX;
         if (p.moveY) p.y = base.y + Math.sin(this.elapsed * sp) * p.moveY;
+        const mdx = p.x - oldX;
+        const mdy = p.y - oldY;
+        if (
+          (mdx !== 0 || mdy !== 0) &&
+          this.body.onGround &&
+          this.body.x + 18 > oldX &&
+          this.body.x - 18 < oldX + p.w &&
+          Math.abs(this.body.y - oldY) <= 12
+        ) {
+          this.body.x += mdx;
+          this.body.y += mdy;
+        }
       } else if (p.kind === 'crumble' && base) {
         let cs = this.crumbleStates.get(i);
         if (!cs) {
@@ -3902,7 +3917,7 @@ export class GameV2 {
     if (this.body.y >= this.room.height - 54) return;
     if (this.room.waterY !== null && this.body.y > this.room.waterY + 24) return;
     for (const p of this.activePlatforms) {
-      if (p.kind === 'hazard_bramble' || p.kind === 'fake_mirage' || p.kind === 'crumble') continue;
+      if (p.kind === 'hazard_bramble' || p.kind === 'fake_mirage' || p.kind === 'crumble' || p.kind === 'moving') continue;
       if (p.y >= this.room.height - 50) continue;
       if (this.body.x >= p.x + 8 && this.body.x <= p.x + p.w - 8 && Math.abs(this.body.y - p.y) < 18) {
         // Inset slightly from ledge corners so recovery never spawns you slipping off the edge!
@@ -3953,17 +3968,17 @@ export class GameV2 {
         this.triggerTrialFailure('pitfall');
         return;
       }
-      // Crisp Ori-style submersion / abyss recovery back to last safe platform (gentle on exploration slips + feeds JEPA!)
+      // Gentle exploration splash recovery (never insta-kills on normal cliff slip + cleanly feeds JEPA failure data!)
       const wy = this.room.waterY ?? this.body.y;
       if (this.room.waterY !== null) {
         this.spawnWaterRipple(this.body.x, wy, 110, 0x8ef5ff);
         this.audio.playSfx('step_water', 0.06, 1.0, true);
       }
       this.vfx.spawnBurst(this.body.x, Math.min(this.body.y, wy), 18, 0x9cf0e6, 90, 260, 4.5, 0.42);
-      if (this.hp > 14) {
-        this.damagePlayer(8, this.body.x);
+      if (this.hp > 20) {
+        this.damagePlayer(4, this.body.x);
       }
-      this.pitRecoverT = 0.36;
+      this.pitRecoverT = 0.26;
       this.body.vx = 0;
       this.body.vy = 0;
     }
@@ -3990,8 +4005,8 @@ export class GameV2 {
     this.hp = Math.max(0, this.hp - amount);
     this.invulnT = 1.05; // Generous invulnerability prevents instant double-hit!
     this.combo = 0;
-    this.body.vx = (this.body.x >= fromX ? 1 : -1) * 260;
-    this.body.vy = -240;
+    this.body.vx = (this.body.x >= fromX ? 1 : -1) * 190;
+    this.body.vy = -210;
     this.audio.playSfx('hurt', 0.07, 0.95, true);
     this.audio.triggerHaptic('heavy');
     this.triggerShake(7.5, 0.22);
@@ -4204,10 +4219,12 @@ export class GameV2 {
         this.underwaterEcho.alpha = 0.58 + 0.16 * Math.sin(this.elapsed * 3.5);
       }
 
-      // 16-30s: Sleeping Root rises when player approaches after first jump (automatic mimic -> 0 style points!)
-      if (this.pondFirstJumpDone && this.body.x > 560) {
-        this.pondRootLiftProgress = Math.min(1, this.pondRootLiftProgress + dt * 0.95);
-        this.applySleepingRootGeometry();
+      // 16-30s: Sleeping Root rises smoothly as soon as player crosses Island 1 so fast sprinters never hit an unlifted wall!
+      if (this.body.x > 460 || this.pondFirstJumpDone) {
+        if (this.body.x > 460) {
+          this.pondRootLiftProgress = Math.min(1, this.pondRootLiftProgress + dt * 1.45);
+          this.applySleepingRootGeometry();
+        }
       }
 
       // 30-48s: Colossal Memory Whale Eye awakens slowly when player steps onto spine (`x > 1020`)!

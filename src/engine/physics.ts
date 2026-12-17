@@ -34,30 +34,30 @@ export interface PhysicsTuning {
 
 // Tuned v3 crisp Ori/Celeste/Hollow Knight feel (snappy takeoff 78ms, turn 54ms, jump apex 315ms, dash 135ms)
 export const TUNING_V2: PhysicsTuning = {
-  name: 'v3-crisp',
-  maxRunSpeed: 440,
-  groundAccel: 5600,      // 0 -> 440 in ~78ms (razor-sharp response!)
-  groundDecel: 5200,      // crisp stop without ice slide
-  groundTurnAccel: 8200,  // instant reverse pivot in ~54ms
-  airAccel: 3600,         // tight mid-air precision
-  airDecel: 1450,
-  jumpVy: -685,           // crisp ~116px full jump in ~315ms
-  jumpCutFactor: 0.42,    // ultra-responsive short hop (~44-50% height)
-  gravityRise: 2120,
-  gravityApex: 1120,      // tactile subtle hang right at apex
-  gravityFall: 2980,      // punchy fall faster than rise
-  maxFallSpeed: 960,
-  coyoteTime: 0.125,      // 125ms generous ledge grace
-  jumpBufferTime: 0.135,  // 135ms pre-landing jump buffer
-  wallCoyoteTime: 0.12,
-  cornerCorrectPx: 4.5,   // smooth head-nudge past ledge corners
-  dashDuration: 0.135,    // 135ms brisk burst
-  dashSpeed: 1080,        // ~146px crisp travel
-  dashEndKeepRatio: 0.72, // carries exhilarating horizontal flow out of dash!
-  dashCooldown: 0.28,     // rapid combat & traversal rhythm
-  wallSlideMaxVy: 135,
-  wallJumpVx: 450,
-  wallJumpVy: -640,
+  name: 'v4-cat-grip',
+  maxRunSpeed: 430,
+  groundAccel: 6200,      // 0 -> 430 in ~69ms (instant crisp response)
+  groundDecel: 9200,      // zero ice-slide stopping (~46ms / ~10px!)
+  groundTurnAccel: 9800,  // razor-sharp reverse pivot
+  airAccel: 4200,         // tight mid-air landing control
+  airDecel: 2800,         // stops mid-air overshoot when releasing stick/key!
+  jumpVy: -695,           // crisp ~120px full jump
+  jumpCutFactor: 0.44,    // responsive short hop
+  gravityRise: 2080,
+  gravityApex: 1080,      // subtle forgiving hang at apex
+  gravityFall: 2880,      // punchy fall
+  maxFallSpeed: 920,
+  coyoteTime: 0.165,      // 165ms generous cliff-edge coyote grace!
+  jumpBufferTime: 0.155,  // 155ms pre-landing jump buffer
+  wallCoyoteTime: 0.11,
+  cornerCorrectPx: 6.0,   // smooth head-nudge past ledge corners
+  dashDuration: 0.13,     // brisk burst
+  dashSpeed: 1040,        // ~135px travel
+  dashEndKeepRatio: 0.36, // controlled dash exit so you don't skid off landing ledges!
+  dashCooldown: 0.26,
+  wallSlideMaxVy: 120,
+  wallJumpVx: 375,
+  wallJumpVy: -650,
 };
 
 // Reference comparison preset (test_evoland era10 coyote 140ms / jumpBuf 130ms)
@@ -78,6 +78,8 @@ export interface SolidRect {
   /** Optional slope top-left & top-right Y overrides for organic whale-back inclines */
   slopeLeftY?: number;
   slopeRightY?: number;
+  /** Prevent accidental joystick/down-tilt drop-through on moving bridges & slopes */
+  noDropThrough?: boolean;
 }
 
 export interface KinematicBody {
@@ -257,8 +259,12 @@ export function stepBodyFixed(
       b.vx -= Math.sign(b.vx) * Math.min(Math.abs(b.vx), decel * dt);
     }
 
-    // Jump / Wall-Jump / Double-Jump
+    // Jump / Smart Double-Jump / Wall-Jump
+    // CRITICAL FEEL FIX: If pushing INTO a cliff wall with an air jump still available,
+    // fire Double Jump UPWARD so the cat climbs onto the ledge instead of getting kicked backward into the pit!
     if (b.jumpBufT > 0) {
+      const wdActive = b.wallDir !== 0 ? b.wallDir : b.wallCoyoteT > 0 ? b.lastWallDir : 0;
+      const pushingIntoWall = wdActive !== 0 && inp.moveX * wdActive > 0.15;
       if (b.coyoteT > 0) {
         b.vy = tuning.jumpVy;
         b.onGround = false;
@@ -267,12 +273,19 @@ export function stepBodyFixed(
         b.jumpStartY = b.y;
         b.peakYThisJump = b.y;
         ev.jumped = 'ground';
-      } else if (inp.canWallJump && (b.wallDir !== 0 || b.wallCoyoteT > 0)) {
-        const wd = b.wallDir !== 0 ? b.wallDir : b.lastWallDir;
-        // Act 2 Residual Connection: recover momentum off walls!
-        const residualMult = inp.canResidualWall ? 1.22 : 1.0;
+      } else if (pushingIntoWall && b.airJumpsLeft > 0) {
+        b.airJumpsLeft--;
+        b.vy = tuning.jumpVy * 0.96;
+        b.vx = wdActive * Math.max(Math.abs(b.vx), 210);
+        b.wallDir = 0;
+        b.wallCoyoteT = 0;
+        b.jumpBufT = 0;
+        ev.jumped = 'double';
+      } else if (inp.canWallJump && wdActive !== 0) {
+        const wd = wdActive;
+        const residualMult = inp.canResidualWall ? 1.08 : 1.0;
         b.vx = -wd * tuning.wallJumpVx * residualMult;
-        b.vy = tuning.wallJumpVy * (inp.canResidualWall ? 1.05 : 1.0);
+        b.vy = tuning.wallJumpVy * (inp.canResidualWall ? 1.03 : 1.0);
         b.facing = (-wd as 1 | -1) || 1;
         b.wallDir = 0;
         b.wallCoyoteT = 0;
@@ -283,7 +296,7 @@ export function stepBodyFixed(
         if (inp.canResidualWall) ev.residualWallBounce = true;
       } else if (b.airJumpsLeft > 0) {
         b.airJumpsLeft--;
-        b.vy = tuning.jumpVy * 0.92;
+        b.vy = tuning.jumpVy * 0.94;
         b.jumpBufT = 0;
         ev.jumped = 'double';
       }
@@ -340,8 +353,8 @@ export function stepBodyFixed(
       if (s.slopeLeftY !== undefined) continue; // slopes are handled on vertical contact
       if (b.y > s.y + 4 && b.y - b.h < s.y + s.h - 4) {
         if (b.x + hw > s.x && b.x - hw < s.x + s.w) {
-          // Forgiving Ori/Celeste Ledge Auto-Mantle: if feet clip within 18px below a ledge crest while moving into it, step gracefully up!
-          const nearLedgeTop = !b.onGround && b.y <= s.y + 18 && b.vy >= -260 && s.w >= 48;
+          // Generous Agile-Cat Ledge Auto-Mantle: if feet clip within 40px below a ledge crest while moving into it, step gracefully ONTO the lip!
+          const nearLedgeTop = !b.onGround && b.y <= s.y + 40 && b.vy >= -440 && s.w >= 48;
           if (nearLedgeTop) {
             const headClear = !solids.some(
               (o) =>
@@ -355,6 +368,8 @@ export function stepBodyFixed(
             );
             if (headClear) {
               b.y = s.y;
+              if (sdx > 0) b.x = Math.max(b.x, s.x + 2);
+              else if (sdx < 0) b.x = Math.min(b.x, s.x + s.w - 2);
               if (b.vy > 0) b.vy = 0;
               landed = true;
               continue;
@@ -381,36 +396,42 @@ export function stepBodyFixed(
       }
     }
 
-    // 2. Vertical sweep
+    // 2. Vertical sweep (generous cat-paw landing grip ±18px downward; crisp narrow head hitbox upward!)
     const prevY = b.y;
     b.y += sdy;
+    const pawHalfW = hw + 6;
     for (const s of solids) {
       if (s.passThrough) continue;
-      if (b.x + hw - 1 > s.x && b.x - hw + 1 < s.x + s.w) {
-        const surfY = getSurfaceY(s, b.x);
-        if (s.oneway || s.slopeLeftY !== undefined) {
-          if (b.vy >= 0 && prevY <= surfY + 12 && b.y >= surfY && inp.moveY < 0.72) {
-            b.y = surfY;
+      if (b.vy >= 0) {
+        if (b.x + pawHalfW > s.x && b.x - pawHalfW < s.x + s.w) {
+          const surfY = getSurfaceY(s, b.x);
+          if (s.oneway || s.slopeLeftY !== undefined) {
+            const allowLand = s.noDropThrough || inp.moveY < 0.78;
+            if (prevY <= surfY + 14 && b.y >= surfY && allowLand) {
+              b.y = surfY;
+              b.vy = 0;
+              landed = true;
+            }
+          } else if (prevY <= s.y + 12 && b.y >= s.y) {
+            b.y = s.y;
             b.vy = 0;
             landed = true;
           }
-          continue;
         }
-        if (b.vy >= 0 && prevY <= s.y + 10 && b.y >= s.y) {
-          b.y = s.y;
-          b.vy = 0;
-          landed = true;
-        } else if (b.vy < 0 && prevY - b.h >= s.y + s.h - 10 && b.y - b.h < s.y + s.h) {
-          // Corner correction (strictly <= 10-15% of body width, never grants extra air jump!)
-          const leftOverlap = b.x + hw - s.x;
-          const rightOverlap = s.x + s.w - (b.x - hw);
-          if (leftOverlap > 0 && leftOverlap <= tuning.cornerCorrectPx) {
-            b.x = s.x - hw;
-          } else if (rightOverlap > 0 && rightOverlap <= tuning.cornerCorrectPx) {
-            b.x = s.x + s.w + hw;
-          } else {
-            b.y = s.y + s.h + b.h;
-            b.vy = 0;
+      } else if (!s.oneway && s.slopeLeftY === undefined) {
+        if (b.x + hw - 1 > s.x && b.x - hw + 1 < s.x + s.w) {
+          if (prevY - b.h >= s.y + s.h - 10 && b.y - b.h < s.y + s.h) {
+            // Corner correction (strictly <= 10-15% of body width, never grants extra air jump!)
+            const leftOverlap = b.x + hw - s.x;
+            const rightOverlap = s.x + s.w - (b.x - hw);
+            if (leftOverlap > 0 && leftOverlap <= tuning.cornerCorrectPx) {
+              b.x = s.x - hw;
+            } else if (rightOverlap > 0 && rightOverlap <= tuning.cornerCorrectPx) {
+              b.x = s.x + s.w + hw;
+            } else {
+              b.y = s.y + s.h + b.h;
+              b.vy = 0;
+            }
           }
         }
       }

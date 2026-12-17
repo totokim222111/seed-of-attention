@@ -200,22 +200,22 @@ export const WORLD_V2_ROOMS: RoomDefV2[] = [
       { x0: 1750, x1: 2150, y: 742, count: 16, color: 0x459985 },
     ],
     platforms: [
-      // Left mossy shore (0-5s landing spot & Water-Mirror Shrine)
-      { x: 44, y: 726, w: 336, h: 194, kind: 'solid', surface: 'moss' },
-      // Cliff Gap 1 (130px: 380->510) -> Stepped mossy island + high optional husk ledge
-      { x: 510, y: 664, w: 270, h: 256, kind: 'solid', surface: 'moss' },
-      { x: 560, y: 568, w: 155, h: 26, kind: 'oneway', surface: 'moss' },
-      // Cliff Gap 2 (135px: 780->915) -> Sleeping Root slope rising onto Whale Spine terrace!
-      { id: 'pond_sleeping_root', x: 915, y: 652, w: 230, h: 32, kind: 'sleeping_root', slopeLeftY: 652, slopeRightY: 594, surface: 'moss' },
-      { x: 1145, y: 596, w: 290, h: 204, kind: 'solid', surface: 'scale' },
-      // Cliff Gap 3 (130px: 1435->1565) -> Moving mossy island + skilled dorsal fin upper ledge!
-      { x: 1565, y: 626, w: 170, h: 26, kind: 'moving', moveX: 40, moveY: 0, moveSpeed: 1.45, surface: 'moss' },
-      { x: 1575, y: 496, w: 185, h: 26, kind: 'oneway', surface: 'scale' },
-      // Cliff Gap 4 (135px: 1735->1870) -> First combat terrace with floor bramble & Shell Beetle!
-      { x: 1870, y: 714, w: 360, h: 206, kind: 'solid', surface: 'scale' },
-      { x: 1962, y: 698, w: 58, h: 16, kind: 'hazard_bramble', surface: 'stone' },
-      // Cliff Gap 5 (115px: 2230->2345) -> Exit shore toward Token Mire!
-      { x: 2345, y: 656, w: 135, h: 264, kind: 'solid', surface: 'moss' },
+      // Left mossy shore (generous launch ledge & Water-Mirror Shrine)
+      { x: 44, y: 726, w: 366, h: 194, kind: 'solid', surface: 'moss' },
+      // Cliff Gap 1 (100px: 410->510) -> Stepped mossy island + high optional husk ledge
+      { x: 510, y: 668, w: 300, h: 252, kind: 'solid', surface: 'moss' },
+      { x: 575, y: 572, w: 165, h: 26, kind: 'oneway', surface: 'moss' },
+      // Cliff Gap 2 (105px: 810->915) -> Sleeping Root slope rising onto Whale Spine terrace!
+      { id: 'pond_sleeping_root', x: 915, y: 652, w: 235, h: 32, kind: 'sleeping_root', slopeLeftY: 652, slopeRightY: 594, surface: 'moss' },
+      { x: 1145, y: 596, w: 320, h: 204, kind: 'solid', surface: 'scale' },
+      // Cliff Gap 3 (100px: 1465->1565) -> Moving mossy island (with true player carry!) + dorsal fin upper ledge
+      { x: 1565, y: 626, w: 190, h: 26, kind: 'moving', moveX: 34, moveY: 0, moveSpeed: 1.25, surface: 'moss' },
+      { x: 1580, y: 496, w: 190, h: 26, kind: 'oneway', surface: 'scale' },
+      // Cliff Gap 4 (110px: 1755->1865) -> First combat terrace with floor bramble & Shell Beetle!
+      { x: 1865, y: 710, w: 380, h: 210, kind: 'solid', surface: 'scale' },
+      { x: 1962, y: 694, w: 54, h: 16, kind: 'hazard_bramble', surface: 'stone' },
+      // Cliff Gap 5 (95px: 2245->2340) -> Exit shore toward Token Mire!
+      { x: 2340, y: 656, w: 140, h: 264, kind: 'solid', surface: 'moss' },
       // Upper White Scar return gallery (12-15m return from Act 1 Backside!)
       { x: 1660, y: 310, w: 440, h: 34, kind: 'oneway', surface: 'scale' },
       { id: 'pond_scar_bridge', x: 1120, y: 360, w: 460, h: 28, kind: 'oneway', surface: 'moss', appearWhenFlag: 'act1_scar_returned' },
@@ -283,12 +283,12 @@ export const WORLD_V2_ROOMS: RoomDefV2[] = [
       // Discoverable cracked root-wall & sealed alcove roof hiding a secret Vital Dew on the far-left nest!
       { x: 44, y: 856, w: 156, h: 28, kind: 'solid', surface: 'moss' },
       { id: 'secret_mire_wall', x: 168, y: 884, w: 32, h: 96, kind: 'secret_wall', openWhenFlag: 'secret_mire_broken', surface: 'moss' },
-      // v15 Distribution-Aligned Cliff & Moving-Platform Gauntlet (140..145px real leaps!)
-      { x: 700, y: 906, w: 270, h: 274, kind: 'solid', surface: 'moss' },
-      { x: 780, y: 890, w: 58, h: 16, kind: 'hazard_bramble', surface: 'stone' },
-      { x: 1115, y: 834, w: 160, h: 26, kind: 'moving', moveX: 38, moveY: 22, moveSpeed: 1.5, surface: 'glass' },
-      { x: 1415, y: 774, w: 200, h: 406, kind: 'solid', surface: 'moss' },
-      { x: 1760, y: 736, w: 200, h: 444, kind: 'solid', surface: 'scale' },
+      // v15.2 Fair Rhythmic Cliff & Moving-Platform Gauntlet (98..112px leaps + true player carry!)
+      { x: 660, y: 906, w: 335, h: 274, kind: 'solid', surface: 'moss' },
+      { x: 785, y: 890, w: 52, h: 16, kind: 'hazard_bramble', surface: 'stone' },
+      { x: 1095, y: 842, w: 190, h: 26, kind: 'moving', moveX: 28, moveY: 16, moveSpeed: 1.2, surface: 'glass' },
+      { x: 1385, y: 784, w: 255, h: 396, kind: 'solid', surface: 'moss' },
+      { x: 1740, y: 740, w: 220, h: 440, kind: 'solid', surface: 'scale' },
       // Upper skilled dash water-path!
       { x: 860, y: 510, w: 260, h: 28, kind: 'oneway', surface: 'moss' },
       { x: 1280, y: 470, w: 280, h: 28, kind: 'oneway', surface: 'moss' },
@@ -339,14 +339,14 @@ export const WORLD_V2_ROOMS: RoomDefV2[] = [
     openLeft: true,
     openRight: true,
     platforms: [
-      // v15 Distribution-Aligned Stepped Scale Cliffs + Moving Platforms + Floor Brambles!
-      { x: 44, y: 716, w: 300, h: 164, kind: 'solid', surface: 'scale' },
-      { x: 488, y: 662, w: 272, h: 218, kind: 'solid', surface: 'scale' },
-      { x: 905, y: 614, w: 170, h: 26, kind: 'moving', moveX: 44, moveY: 0, moveSpeed: 1.55, surface: 'glass' },
-      { x: 1220, y: 684, w: 315, h: 196, kind: 'solid', surface: 'scale' },
-      { x: 1326, y: 668, w: 62, h: 16, kind: 'hazard_bramble', surface: 'stone' },
-      { x: 1685, y: 628, w: 160, h: 26, kind: 'moving', moveX: 0, moveY: 30, moveSpeed: 1.6, surface: 'glass' },
-      { x: 1990, y: 658, w: 250, h: 222, kind: 'solid', surface: 'scale' },
+      // v15.2 Fair Stepped Scale Cliffs + Moving Platforms (with player carry) + Floor Brambles!
+      { x: 44, y: 716, w: 332, h: 164, kind: 'solid', surface: 'scale' },
+      { x: 478, y: 664, w: 312, h: 216, kind: 'solid', surface: 'scale' },
+      { x: 892, y: 620, w: 195, h: 26, kind: 'moving', moveX: 30, moveY: 0, moveSpeed: 1.25, surface: 'glass' },
+      { x: 1190, y: 682, w: 365, h: 198, kind: 'solid', surface: 'scale' },
+      { x: 1326, y: 666, w: 54, h: 16, kind: 'hazard_bramble', surface: 'stone' },
+      { x: 1660, y: 634, w: 190, h: 26, kind: 'moving', moveX: 0, moveY: 24, moveSpeed: 1.3, surface: 'glass' },
+      { x: 1955, y: 658, w: 285, h: 222, kind: 'solid', surface: 'scale' },
       // Mid-air scale ledges enabling aerial chains, slam drops, AND spacing lines!
       { x: 420, y: 505, w: 220, h: 26, kind: 'oneway', surface: 'scale' },
       { x: 960, y: 466, w: 240, h: 26, kind: 'oneway', surface: 'scale' },
@@ -406,12 +406,12 @@ export const WORLD_V2_ROOMS: RoomDefV2[] = [
     openRight: true,
     shrine: { id: 'shrine_m1_ear', x: 260, y: 730, name: '귀의 물거울 성소' },
     platforms: [
-      { x: 44, y: 730, w: 496, h: 190, kind: 'solid', surface: 'moss' },
-      // v15 Stepped Moving & Cliff Islands alongside the 3 bell buds (trains exact Endless Trial leaping!)
-      { x: 685, y: 686, w: 170, h: 26, kind: 'moving', moveX: 0, moveY: 22, moveSpeed: 1.5, surface: 'glass' },
-      { x: 995, y: 636, w: 185, h: 284, kind: 'solid', surface: 'scale' },
-      { x: 1320, y: 662, w: 165, h: 26, kind: 'moving', moveX: 34, moveY: 0, moveSpeed: 1.55, surface: 'glass' },
-      { x: 1620, y: 650, w: 420, h: 270, kind: 'solid', surface: 'scale' },
+      { x: 44, y: 730, w: 526, h: 190, kind: 'solid', surface: 'moss' },
+      // v15.2 Fair Stepped Moving & Cliff Islands alongside the 3 bell buds (trains exact Endless Trial leaping!)
+      { x: 672, y: 686, w: 195, h: 26, kind: 'moving', moveX: 0, moveY: 20, moveSpeed: 1.25, surface: 'glass' },
+      { x: 970, y: 638, w: 230, h: 282, kind: 'solid', surface: 'scale' },
+      { x: 1300, y: 662, w: 190, h: 26, kind: 'moving', moveX: 28, moveY: 0, moveSpeed: 1.25, surface: 'glass' },
+      { x: 1595, y: 650, w: 445, h: 270, kind: 'solid', surface: 'scale' },
       // Skilled 1-shot bonus upper shelf!
       { x: 1520, y: 400, w: 300, h: 28, kind: 'oneway', surface: 'moss' },
     ],
