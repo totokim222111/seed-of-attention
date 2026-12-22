@@ -12,7 +12,7 @@ export interface Boss {
   hp: number; maxHp: number; phase: number;
   /** 0 entrance, 1 rest, 2.. pattern specific */
   st: number; t: number; pat: number; n: number;
-  open: boolean; hit: number; lastAtk: number;
+  open: boolean; hit: number; lastAtk: number; lastAtk2: number;
   mem: number; memN: number; memSide: number; memT: number;
   signal: number; tx: number; ty: number; beat: number; water: number; miss: number; lock: number; px: number; py: number;
   ax: number; ay: number;
@@ -30,7 +30,7 @@ export function createBoss(d: NonNullable<Level['boss']>): Boss {
   const b = BODY[d.kind];
   return {
     k: d.kind, x: d.x, y: d.y, vx: 0, vy: 0, rx: b.rx, ry: b.ry, dir: -1, hp: b.hp, maxHp: b.hp, phase: 1, st: 0, t: 1.5, pat: 0, n: 0,
-    open: false, hit: 0, lastAtk: -1, mem: 0, memN: 0, memSide: 0, memT: 0, signal: 0, tx: d.x, ty: d.y, beat: 0, water: 0, miss: 0, lock: 0,
+    open: false, hit: 0, lastAtk: -1, lastAtk2: -1, mem: 0, memN: 0, memSide: 0, memT: 0, signal: 0, tx: d.x, ty: d.y, beat: 0, water: 0, miss: 0, lock: 0,
     px: d.x, py: d.y, ax: d.x, ay: d.y,
   };
 }

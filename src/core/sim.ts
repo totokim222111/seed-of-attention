@@ -45,7 +45,7 @@ export interface Actor {
 }
 export interface Enemy {
   k: EnemyKind; id: number; group: string; x: number; y: number; vx: number; vy: number; hx: number; hy: number;
-  hp: number; dir: number; st: number; t: number; hit: number; lastAtk: number; r: number; ground: boolean; ph: number;
+  hp: number; dir: number; st: number; t: number; hit: number; lastAtk: number; lastAtk2: number; r: number; ground: boolean; ph: number;
 }
 /** k: 0 seed, 1 orb, 2 wave, 3 shard, 4 golden signal, 5 wall of light, 6 ring, 7 lance */
 export interface Shot {
@@ -109,7 +109,7 @@ export class Sim {
     this.riseY = L.rise?.y0 ?? 1e9;
     this.enemies = L.enemies.map((e, i) => ({
       k: e.kind, id: i, group: e.group ?? '', x: e.x, y: e.y, vx: 0, vy: 0, hx: e.x, hy: e.y, hp: ENEMY[e.kind].hp, dir: -1, st: 0, t: i * 0.37 % 1.1,
-      hit: 0, lastAtk: -1, r: ENEMY[e.kind].r, ground: false, ph: i * 1.7,
+      hit: 0, lastAtk: -1, lastAtk2: -1, r: ENEMY[e.kind].r, ground: false, ph: i * 1.7,
     }));
     if (L.boss) this.boss = createBoss(L.boss);
   }
@@ -584,9 +584,11 @@ export class Sim {
     const rr = a.atkDir === 0 ? 47 : 43;
     const dmg = a.combo === 2 ? 3 : 2;
     let landed = false;
+    // Each of the two bodies leaves its own mark. With a shared one, two swings at once would both count again every tick.
+    const mark = who ? 'lastAtk2' : 'lastAtk';
     for (const e of this.enemies) {
-      if (e.hp <= 0 || e.lastAtk === a.atkId * 8 + who || Math.hypot(e.x - hx, e.y - hy) > rr + e.r) continue;
-      e.lastAtk = a.atkId * 8 + who;
+      if (e.hp <= 0 || e[mark] === a.atkId || Math.hypot(e.x - hx, e.y - hy) > rr + e.r) continue;
+      e[mark] = a.atkId;
       landed = true;
       const front = Math.sign(a.x - e.x) === e.dir;
       const guarded = (e.k === 'knight' && front && e.st !== 3 && a.atkDir === 0) || (e.k === 'beetle' && e.st === 2 && front && a.atkDir === 0);
@@ -604,10 +606,10 @@ export class Sim {
         this.ring(i);
       }
     }
-    if (this.boss && this.bossOn && this.boss.hp > 0 && this.boss.lastAtk !== a.atkId * 8 + who) {
+    if (this.boss && this.bossOn && this.boss.hp > 0 && this.boss[mark] !== a.atkId) {
       const b = this.boss;
       if (Math.hypot((b.x - hx) / b.rx, (b.y - hy) / b.ry) < 1 + rr / Math.max(b.rx, b.ry)) {
-        b.lastAtk = a.atkId * 8 + who;
+        b[mark] = a.atkId;
         landed = true;
         this.damageBoss(dmg, a, who, hx, hy);
       }

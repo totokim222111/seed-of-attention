@@ -62,9 +62,11 @@ async function background() {
   loop = false;
 }
 
-async function dream(q: Extract<Ask, { t: 'dream' }>) {
-  const s = school;
-  if (!s) return;
+/** One night at a time. A skipped dream still finishes its learning before the next one begins, or their weights would mix. */
+let nights: Promise<void> = Promise.resolve();
+async function dream(q: Extract<Ask, { t: 'dream' }>, s: School) {
+  // Asked for by a journey that is over.
+  if (s !== school) return;
   dreaming = true;
   const { id, kind, tries: n } = q;
   const tell = (phase: 'before' | 'search' | 'learn' | 'after', at: number, of: number) => post({ t: 'phase', id, phase, at, of });
@@ -138,7 +140,9 @@ self.onmessage = (e: MessageEvent<Ask>) => {
     case 'keep':
       if (school) keep();
       break;
-    case 'dream':
-      void dream(m);
+    case 'dream': {
+      const s = school;
+      if (s) nights = nights.then(() => dream(m, s)).catch(() => {});
+    }
   }
 };
