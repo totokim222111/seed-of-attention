@@ -1,7 +1,14 @@
+import { newTrace, type Trace } from '../ai/hand';
 import type { GateKind } from '../core/course';
 
 const KEY = 'seed-of-attention-v17';
 const SET = 'seed-of-attention-settings-v17';
+export interface Report {
+  /** Falls before the gate was behind it, seconds spent, and whether the player had to help or walk around it. */
+  gates: { kind: GateKind; falls: number; sec: number; helped: boolean; skipped: boolean }[];
+  /** The cat, counted the same way as the player. */
+  cat: Trace;
+}
 export interface SaveData {
   v: 17;
   region: string;
@@ -16,6 +23,10 @@ export interface SaveData {
   taught: Record<GateKind, number>;
   /** Measured on gates the cat never trained on: share cleared before and after the latest dream. */
   dreams: { kind: GateKind; before: number; after: number; n: number }[];
+  /** How the player's own hand moves: what the cat inherits. */
+  hand: Trace;
+  /** The latest exam, gate by gate. */
+  report: Report | null;
   steps: number;
   shown: number;
   time: number;
@@ -27,14 +38,14 @@ export interface SaveData {
 }
 export const noTaught = (): Record<GateKind, number> => ({ hop: 0, double: 0, wall: 0, bash: 0, dash: 0, fight: 0, mix: 0 });
 export const newSave = (): SaveData => ({
-  v: 17, region: 'pond', shrine: '', got: [], doors: [], bells: [], bosses: [], seen: [], shrines: [], taught: noTaught(), dreams: [], steps: 0, shown: 0, time: 0, deaths: 0, falls: 0, passed: false, finished: false,
+  v: 17, region: 'pond', shrine: '', got: [], doors: [], bells: [], bosses: [], seen: [], shrines: [], taught: noTaught(), dreams: [], hand: newTrace(), report: null, steps: 0, shown: 0, time: 0, deaths: 0, falls: 0, passed: false, finished: false,
 });
 export function loadSave(): SaveData | null {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return null;
     const s = JSON.parse(raw) as SaveData;
-    return s.v === 17 ? { ...newSave(), ...s, taught: { ...noTaught(), ...s.taught } } : null;
+    return s.v === 17 ? { ...newSave(), ...s, taught: { ...noTaught(), ...s.taught }, hand: { ...newTrace(), ...s.hand } } : null;
   } catch {
     return null;
   }

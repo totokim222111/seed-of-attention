@@ -3,6 +3,7 @@ import type { Ability, BossKind } from '../core/level';
 import { Rng } from '../core/math';
 import { runAction } from './actions';
 import { duelLesson } from './duel';
+import { plainHand, type Hand } from './hand';
 import { HEAD, headOf, Tutor, type Lesson } from './learn';
 import { Mind } from './mind';
 import { encode, Net, Z } from './net';
@@ -23,6 +24,10 @@ export interface Book {
 export class School {
   readonly lessons = new Map<string, Lesson[]>();
   readonly gates = new Map<string, number>();
+  /** Whose ways the dreams are walked in. */
+  hand: Hand = plainHand();
+  /** Moments shown since the ways of that skill were last walked again. */
+  private news = new Map<GateKind, number>();
   private rng: Rng;
   constructor(readonly net: Net, private seed = 1) {
     this.rng = new Rng(16 + seed);
@@ -30,23 +35,44 @@ export class School {
 
   /** The player did something well. Remember how it felt and what was done. */
   show(obs: Float32Array, act: number, kind: GateKind) {
+    this.news.set(kind, (this.news.get(kind) ?? 0) + 1);
     this.put('show:' + kind, { z: encode(this.net, obs, new Float32Array(Z)), act, w: 1 });
   }
   private put(topic: string, l: Lesson) {
     let a = this.lessons.get(topic);
     if (!a) this.lessons.set(topic, (a = []));
-    if (a.length < CAP) a.push(l);
-    else a[this.rng.int(CAP)] = l;
+    a.push(l);
+    if (a.length > CAP) a.shift();
   }
   count(topic: string) {
     return this.gates.get(topic) ?? 0;
+  }
+  /** The oldest ways fade, to be walked again with the hand the player has today. */
+  fade(kind: GateKind, k = Math.ceil(this.count(kind) / 3)) {
+    const n = this.count(kind),
+      a = this.lessons.get(kind);
+    if (!a || n < 2) return;
+    a.splice(0, Math.floor((a.length * k) / n));
+    this.gates.set(kind, n - k);
+  }
+  /** A skill the player has kept using, so that one old way of it should be walked again. */
+  get stale(): GateKind | null {
+    for (const [k, n] of this.news) if (n >= 40 && this.count(k) > 1) return k;
+    return null;
+  }
+  renew(kind: GateKind) {
+    this.news.set(kind, 0);
+    this.fade(kind, 1);
+    return this.practise(kind);
   }
   /** Dream up one new gate and search it until a way through is found. */
   practise(kind: GateKind): boolean {
     const n = this.count(kind);
     const out: Memory[] = [];
-    const s = 5000 + GATE_KINDS.indexOf(kind) * 20011 + n * 17 + this.seed++ * 3;
-    const ok = lessonFor(kind, s, 0.12 + 0.8 * ((n * 0.618) % 1), kind === 'mix' ? ALL : ALL, 2, out);
+    // Easy and hard ways take turns by a counter that never repeats, also when old ways are walked again.
+    const turn = this.seed++;
+    const s = 5000 + GATE_KINDS.indexOf(kind) * 20011 + n * 17 + turn * 3;
+    const ok = lessonFor(kind, s, 0.12 + 0.8 * ((turn * 0.618) % 1), ALL, 2, out, this.hand);
     if (ok) {
       for (const m of out) if (m.lesson >= 0) this.put(kind, { z: encode(this.net, m.obs, new Float32Array(Z)), act: m.lesson, w: 1 });
       this.gates.set(kind, n + 1);
@@ -62,7 +88,7 @@ export class School {
     const r = duelLesson(boss, 300 + n * 13 + this.seed++, out, (s, held) => {
       mind.held = held;
       return mind.think(s, 0).act;
-    }, n ? 0.6 : 0.2, 260);
+    }, n ? 0.6 : 0.2, 260, 3, this.hand.miss.fight);
     for (const m of out) if (m.lesson >= 0) this.put(boss, { z: encode(this.net, m.obs, new Float32Array(Z)), act: m.lesson, w: 1 });
     this.gates.set(boss, n + 1);
     return r.won;

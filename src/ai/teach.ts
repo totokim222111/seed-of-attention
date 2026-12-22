@@ -2,7 +2,8 @@ import { makeCourse, type GateKind } from '../core/course';
 import type { Ability } from '../core/level';
 import { newActor, Sim } from '../core/sim';
 import { Rng } from '../core/math';
-import { isJump, legal, N_ACT, runAction } from './actions';
+import { isDash, isJump, legal, N_ACT, runAction } from './actions';
+import { plainHand, skillOf, type Hand } from './hand';
 import { observe, OBS } from './obs';
 import { remaining, solve } from './search';
 
@@ -53,16 +54,71 @@ export function remember(sim: Sim, actions: number[], held: boolean, out: Memory
   return h;
 }
 
+/**
+ * Walk a found way with the player's hand. Now and then a press comes late, just as often as it does when the player plays,
+ * and the rest of the way is found again from wherever that led. What the hand did is the lesson, mistakes included.
+ */
+function walk(sim: Sim, plan: number[], held: boolean, last: number, hand: Hand, rng: Rng, out: Memory[], most = 4) {
+  const held0 = held;
+  let before = 1,
+    late = 0;
+  const done: number[] = [];
+  const root = sim.save();
+  for (let i = 0; i < plan.length; ) {
+    const a = plan[i],
+      k = a === before ? null : skillOf(sim, a);
+    if (k && late < most && rng.chance(hand.miss[k])) {
+      late++;
+      const n = 2 + rng.int(3),
+        // The hand keeps doing what it did, only without the press.
+        lag = isJump(before) || isDash(before) || before >= 8 ? (sim.actors[0].face > 0 ? 1 : 2) : before;
+      for (let j = 0; j < n && !sim.actors[0].dead; j++) {
+        done.push(lag);
+        runAction(sim, lag, held);
+        held = false;
+      }
+      if (sim.actors[0].dead) break;
+      const from = sim.save(),
+        again = solve(sim, last, held, hand.toll);
+      sim.load(from);
+      if (!again.ok) break;
+      plan = again.actions;
+      i = 0;
+      before = lag;
+      if (plan.length) {
+        // The press itself follows now, otherwise the same moment could be missed forever.
+        done.push(plan[0]);
+        runAction(sim, plan[0], held);
+        held = isJump(plan[0]);
+        before = plan[0];
+        i = 1;
+      }
+      continue;
+    }
+    done.push(a);
+    runAction(sim, a, held);
+    held = isJump(a);
+    before = a;
+    i++;
+    if (sim.actors[0].dead) break;
+  }
+  const lived = !sim.actors[0].dead;
+  sim.load(root);
+  remember(sim, done, held0, out, true, lived);
+}
+
 /** Solve a gate, then stumble on purpose and learn how to recover. */
-export function lessonFor(kind: GateKind, seed: number, d: number, skills: Ability[], slips: number, out: Memory[]): boolean {
+export function lessonFor(kind: GateKind, seed: number, d: number, skills: Ability[], slips: number, out: Memory[], hand: Hand = plainHand()): boolean {
   const { sim, last } = gateSim(kind, seed, d, skills);
   sim.care = 12;
   const root = sim.save();
-  const way = solve(sim, last);
+  const way = solve(sim, last, false, hand.toll);
   sim.load(root);
   if (!way.ok) return false;
-  remember(sim, way.actions, false, out, true, true);
   const rng = new Rng(seed * 7 + 13);
+  // Fights take the longest to think through, so the hand stumbles less often there.
+  const fight = kind === 'fight';
+  walk(sim, way.actions, false, last, hand, new Rng(seed * 11 + 3), out, fight ? 3 : 6);
   const ok: boolean[] = [];
   for (let s = 0; s < slips; s++) {
     sim.load(root);
@@ -93,10 +149,10 @@ export function lessonFor(kind: GateKind, seed: number, d: number, skills: Abili
     remember(sim, wrong, h0, out, false, false);
     if (dead) continue;
     sim.load(after);
-    const back = solve(sim, last, h);
+    const back = solve(sim, last, h, hand.toll);
     if (!back.ok) continue;
     sim.load(after);
-    remember(sim, back.actions, h, out, true, true);
+    walk(sim, back.actions, h, last, hand, rng, out, fight ? 1 : 4);
   }
   return true;
 }

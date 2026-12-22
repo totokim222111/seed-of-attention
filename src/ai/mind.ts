@@ -26,6 +26,15 @@ export class Mind {
   plan = 1;
   /** After a fall the cat dares to choose differently, so it does not repeat one mistake forever. */
   daring = 0;
+  /** How far the cat follows its own doubt. At 0 it always takes its strongest habit, at 1 it acts exactly as unsure as it learned to be. */
+  temper = 1;
+  /** Second thoughts: how many other impulses are weighed against the first. */
+  looks = 2;
+  /**
+   * How much an impulse counts by itself, against what imagination says about it. With less, imagination irons out what the player
+   * taught and every cat runs alike. With more, a clumsy cat stops getting anywhere.
+   */
+  gut = 0.2;
   rows = 12;
   depth = 7;
   constructor(public net: Net) {}
@@ -48,9 +57,25 @@ export class Mind {
     for (let i = 0; i < N_ACT; i++) sum += p[i] = Math.exp(lg[i] - mx);
     const order = Array.from(p, (v, i) => ({ i, p: v / sum })).sort((a, b) => b.p - a.p);
     let act = order[0].i;
+    let heads = order.filter((q) => q.p > 0.04).slice(0, 4);
+    if (this.temper > 0) {
+      const w = order.map((q) => Math.pow(q.p, 1 / this.temper));
+      const all = w.reduce((t, v) => t + v, 0);
+      const draw = () => {
+        let u = this.rng.next() * all;
+        for (let i = 0; i < w.length; i++) if ((u -= w[i]) <= 0) return order[i];
+        return order[0];
+      };
+      const first = draw();
+      act = first.i;
+      heads = [first];
+      for (let i = 0; i < this.looks; i++) {
+        const q = draw();
+        if (!heads.includes(q)) heads.push(q);
+      }
+    }
     const out: Thought = { act, dreams: [], risk: 0, sure: order[0].p };
     if (this.plan > 0) {
-      const heads = order.filter((q) => q.p > 0.04).slice(0, 4);
       if (heads.length > 1 || draw) {
         const R = this.rows,
           z = new Float32Array(Z * R),
@@ -104,7 +129,7 @@ export class Mind {
               m += score[r];
               c++;
             }
-          const v = m / Math.max(1, c) + 0.32 * Math.log(h.p + 1e-3) + (this.daring > 0 ? this.rng.gauss() * this.daring : 0);
+          const v = m / Math.max(1, c) + this.gut * Math.log(h.p + 1e-3) + (this.daring > 0 ? this.rng.gauss() * this.daring : 0);
           if (v > best) {
             best = v;
             act = h.i;

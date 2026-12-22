@@ -3,6 +3,7 @@ import type { BossKind } from '../core/level';
 import { getMind, putMind } from '../game/save';
 import { birthMind } from './brain';
 import type { Ask, Say } from './dream.worker';
+import type { Trace } from './hand';
 import { headOf } from './learn';
 import { Net } from './net';
 import type { Book } from './school';
@@ -77,8 +78,9 @@ export class Dreamer {
     if (this.w && !this.newborn) this.send(m);
     else if (this.early.length < 900) this.early.push(m);
   }
-  want(gates: Partial<Record<GateKind, number>>, bosses: Partial<Record<BossKind, number>>) {
-    this.send({ t: 'want', gates, bosses });
+  /** `trace` is what was counted of the player's own hand. */
+  want(gates: Partial<Record<GateKind, number>>, bosses: Partial<Record<BossKind, number>>, trace: Trace) {
+    this.send({ t: 'want', gates, bosses, trace });
   }
   /** Called when the player may be leaving, so that nothing shown today is lost. */
   keep() {

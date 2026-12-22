@@ -1,14 +1,15 @@
 import type { Dreamer } from '../ai/dreamer';
 import { headOf } from '../ai/learn';
 import { encode, imagine, Net, policy, sense, SENSE, Z } from '../ai/net';
+import { newTrace, Watch } from '../ai/hand';
 import { isJump, N_ACT, readAction, HOLD } from '../ai/actions';
 import { observe } from '../ai/obs';
 import { BOSS_NAME, bossArena } from '../core/arena';
 import { GATE_KINDS, GATE_NAME, makeCourse, passed, type Course, type GateKind } from '../core/course';
 import type { Ability } from '../core/level';
-import { newActor, noInput, Sim, type Inp, type Snap } from '../core/sim';
+import { DT, newActor, noInput, Sim, type Inp, type Snap } from '../core/sim';
 import { Runner, veil, wait, type Ctx, type Scene } from './loop';
-import { writeSave, type SaveData } from './save';
+import { writeSave, type Report, type SaveData } from './save';
 import { petalsFor } from './journey';
 import { Futures, Pilot } from './solo';
 import { BOSS_END, BOSS_LINE } from './story';
@@ -45,6 +46,9 @@ export class Exam implements Scene {
   private gone = false;
   /** How often the player fell while showing this gate. */
   private lead = 0;
+  /** What the report will say. The cat is counted exactly the way the player was. */
+  readonly report: Report = { gates: GATE_KINDS.map((kind) => ({ kind, falls: 0, sec: 0, helped: false, skipped: false })), cat: newTrace() };
+  private watch = new Watch(this.report.cat);
   private finish!: (ok: boolean) => void;
   readonly over: Promise<boolean>;
 
@@ -63,10 +67,12 @@ export class Exam implements Scene {
     c.stage.load(this.sim);
     this.run = new Runner(c, this.sim);
     this.run.onEvent = (e) => {
+      if (this.mode === 'run') this.watch.event(e, this.sim);
       if (e.t === 'fallen' && this.mode === 'run') this.slip();
       if (e.t === 'dead') this.down();
     };
     this.cat = new Pilot(this.dreamer.net!);
+    this.cat.onAct = (act) => this.watch.move(act, this.sim);
     this.lines = new Futures(c.stage);
     this.root = this.sim.save();
     c.hud.show(true);
@@ -94,6 +100,7 @@ export class Exam implements Scene {
   /** Into the mist and back. The cat tries something else at once, and three in a row are enough to stop and think. */
   private slip() {
     this.falls++;
+    this.report.gates[this.gate].falls++;
     this.slips++;
     this.cat.mind.daring = Math.min(0.5, (this.tried + this.slips) * 0.12);
     const a = this.sim.actors[0];
@@ -110,7 +117,10 @@ export class Exam implements Scene {
     if (this.lead) return;
     this.fails++;
     this.tried++;
-    if (count) this.falls++;
+    if (count) {
+      this.falls++;
+      this.report.gates[this.gate].falls++;
+    }
   }
   private again(teach = false) {
     const { sim } = this;
@@ -178,11 +188,16 @@ export class Exam implements Scene {
         this.held = isJump(act);
         this.win = [];
       }
-    } else sim.step([this.mode === 'run' ? this.cat.drive(sim) : noInput()]);
+    } else {
+      if (this.mode === 'run') this.report.gates[this.gate].sec += DT;
+      sim.step([this.mode === 'run' ? this.cat.drive(sim) : noInput()]);
+    }
   }
   private through() {
     const { c, sim } = this;
     if (this.mode === 'teach') return void this.taught();
+    const { falls: fell, skipped } = this.report.gates[this.gate];
+    if (!skipped) c.hud.whisper(fell ? `${fell}번 넘어지고 건넜다` : '한 번에 건넜다', 1.2);
     this.gate++;
     this.fails = this.tried = this.slips = 0;
     this.cat.mind.daring = 0;
@@ -205,6 +220,7 @@ export class Exam implements Scene {
     this.box.hidden = true;
     this.save.passed = true;
     this.save.falls = this.falls;
+    this.save.report = this.report;
     writeSave(this.save);
     this.c.hud.region('혼자서 해냈다', this.skipped ? `일곱 관문 가운데 ${7 - this.skipped}곳을 건넜다` : this.falls ? `${this.falls}번 넘어지고, ${this.falls}번 다시 일어났다` : '한 번도 넘어지지 않았다', true);
     this.mode = 'wait';
@@ -240,6 +256,7 @@ export class Exam implements Scene {
     Object.assign(sim.actors[0], newActor(g.goal[0], g.goal[1] - 6, 5));
     sim.way = g.way1;
     this.skipped++;
+    this.report.gates[this.gate].skipped = true;
     this.run.reset();
     this.mode = 'run';
   }
@@ -247,10 +264,11 @@ export class Exam implements Scene {
     this.mode = 'think';
     const k = this.kind;
     this.save.taught[k]++;
+    this.report.gates[this.gate].helped = true;
     this.save.shown += this.shown.length;
     writeSave(this.save);
     for (const s of this.shown) this.dreamer.show(s.obs, s.act, k);
-    this.dreamer.want({ [k]: (this.dreamer.ways[k] ?? 0) + 6 }, {});
+    this.dreamer.want({ [k]: (this.dreamer.ways[k] ?? 0) + 6 }, {}, this.save.hand);
     const tell = this.box.querySelector('small')!;
     tell.textContent = '방금 본 것을 되새기는 중';
     const n = await this.dreamer.dream(k, 8, () => {}, 6);
