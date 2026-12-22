@@ -12,6 +12,7 @@ export class CatView {
   private trail = new Graphics();
   private pts: { x: number; y: number; w: number }[] = [];
   private seen = 1;
+  private gold = 0;
   tint = 0xffffff;
   constructor(readonly spirit: boolean, readonly stage: Stage, scale = 3) {
     this.rig = new CatRig(spirit ? LOOK_SPIRIT : LOOK_CAT, scale);
@@ -27,6 +28,10 @@ export class CatView {
     this.flash.alpha = 0;
     this.trail.blendMode = 'add';
     this.root.addChild(this.trail, this.sprite, this.flash);
+  }
+  /** The ribbon behind the cat turns to gold for a moment. */
+  gild(t: number) {
+    this.gold = Math.max(this.gold, t);
   }
   hitFlash(a = 1) {
     this.flash.alpha = a;
@@ -46,7 +51,9 @@ export class CatView {
     this.sprite.tint = this.tint;
     // ribbon of light behind fast movement
     const v = Math.hypot(a.vx, a.vy);
-    const w = hidden ? 0 : a.dashT > 0 || a.launchT > 0 ? 17 : v > 420 ? 9 : v > 250 ? 4.5 : 0;
+    this.gold = Math.max(0, this.gold - dt);
+    const rich = Math.min(1, this.gold * 2);
+    const w = (hidden ? 0 : a.dashT > 0 || a.launchT > 0 ? 17 : v > 420 ? 9 : v > 250 ? 4.5 : 0) * (1 + rich * 0.7);
     const last = this.pts[this.pts.length - 1];
     if (last && Math.hypot(last.x - p.x, last.y - p.y) > 150) this.pts.length = 0;
     this.pts.push({ x: p.x, y: p.y - 2, w });
@@ -54,7 +61,7 @@ export class CatView {
     this.trail.clear();
     const n = this.pts.length;
     if (n > 3) {
-      const tint = this.spirit ? 0xffcf7a : 0x8deaff;
+      const tint = this.spirit || rich > 0.2 ? 0xffcf7a : 0x8deaff;
       const L: number[] = [],
         Q: number[] = [];
       for (let i = 0; i < n; i++) {

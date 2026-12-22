@@ -36,6 +36,9 @@ export class Creatures {
   private pose = { sx: 1, sy: 1, rot: 0, dir: -1, open: 0, shake: 0, lift: 0 };
   private t = 0;
   bossGone = 0;
+  /** The guardian sinks back into the dark while the light carries a fallen cat home. */
+  leave = false;
+  private left = 0;
   constructor(readonly stage: Stage) {}
 
   clear() {
@@ -44,6 +47,8 @@ export class Creatures {
     this.rays = [];
     this.bossC = this.body = this.hot = this.bossGlow = this.shell = null;
     this.bossGone = 0;
+    this.leave = false;
+    this.left = 0;
     this.draw = new Graphics();
   }
   load(sim: Sim) {
@@ -349,7 +354,8 @@ export class Creatures {
     const oy = b.k === 'husk' ? -44 : b.k === 'leviathan' ? 62 : b.k === 'heart' ? -56 : -14;
     c.position.set(b.x + jx, b.y + oy - p.lift + jy + (dead ? this.bossGone * 40 : 0));
     c.rotation = p.rot;
-    c.alpha = dead ? 1 - this.bossGone ** 2 : b.st === 0 ? clamp(1 - b.t / 1.2, 0, 1) : 1;
+    this.left = this.leave ? Math.min(1, this.left + dt * 3.4) : 0;
+    c.alpha = (dead ? 1 - this.bossGone ** 2 : b.st === 0 ? clamp(1 - b.t / 1.2, 0, 1) : 1) * (1 - this.left);
     hot.alpha = b.hit > 0 ? 0.34 : dead ? 0.3 + 0.2 * Math.sin(t * 8) : wind ? 0.12 + 0.12 * Math.sin(t * 26) : damp(hot.alpha, 0, 16, g);
     hot.tint = b.hit > 0 || dead ? 0xffffff : HURT;
     const gl = this.bossGlow!;

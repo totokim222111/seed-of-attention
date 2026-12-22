@@ -7,6 +7,9 @@ import { Fx, stamp } from './fx';
 import { draftMesh, groundMesh, light, liquidMesh, planeMesh, quad, rayMesh, setQuad, stripMesh } from './shaders';
 import { CatView } from './catView';
 import { Creatures } from './creatures';
+import { Drops } from './drops';
+import { Flora } from './flora';
+import { Guide } from './guide';
 
 type Line = { p: Pt; n: Pt }[];
 const FG: Record<Biome, { top: number[]; low: number[] }> = {
@@ -75,6 +78,12 @@ export class Stage {
   private front = new Container();
   readonly over = new Container();
   readonly fx = new Fx();
+  /** The light that leads. The place knows nothing about it, so it survives every change of scene. */
+  readonly guide: Guide;
+  readonly flora = new Flora();
+  readonly drops = new Drops();
+  /** How far the region has woken up: a wave of light that starts where its guardian fell. */
+  private wake = { x: 0, y: 0, r: 0, on: false, k: 0 };
   cam: Cam = { x: 0, y: 0, z: 1, w: 1280, h: 720 };
   baseH = 720;
   L!: Level;
@@ -87,7 +96,7 @@ export class Stage {
   private flood: { mesh: Mesh<any, any>; group: UniformGroup } | null = null;
   private plats: { c: Container; s: Sprite; kind: string; fall: number }[] = [];
   private leafT: number[] = [];
-  private beams: { group: UniformGroup; glow: Sprite }[] = [];
+  private beams: { mesh: Mesh<any, any>; group: UniformGroup; glow: Sprite }[] = [];
   private bells: { s: Sprite; glow: Sprite; swing: number; v: number }[] = [];
   private doors: { s: Sprite; open: number; glow: Sprite }[] = [];
   private lanterns: { s: Sprite; glow: Sprite; ring: Sprite; pull: number }[] = [];
@@ -97,9 +106,6 @@ export class Stage {
   private portals: Sprite[] = [];
   private shaftBits: { s: Sprite; ph: number; a: number }[] = [];
   private fgBits: { s: Sprite; x: number; top: boolean; par: number }[] = [];
-  private wisp = new Sprite(stamp('glow'));
-  private wispA = 0;
-  wispOn = false;
   private aim = new Graphics();
   private ripples = new Float32Array(16);
   private ripI = 0;
@@ -122,21 +128,23 @@ export class Stage {
 
   constructor(readonly app: Application, readonly art: Art) {
     this.creatures = new Creatures(this);
-    this.world.addChild(this.back, this.water, this.solid, this.things, this.life, this.fx.mix, this.tide, this.fx.add, this.over);
+    this.guide = new Guide(this);
+    this.world.addChild(this.back, this.water, this.solid, this.flora.root, this.things, this.drops.root, this.life, this.guide.root, this.fx.mix, this.tide, this.fx.add, this.over);
     this.root.addChild(this.far, this.midLayer, this.shafts, this.world, this.front);
-    this.wisp.anchor.set(0.5);
-    this.wisp.blendMode = 'add';
     app.stage.addChild(this.root);
   }
 
   clear() {
     for (const c of [this.far, this.midLayer, this.shafts, this.back, this.solid, this.things, this.life, this.water, this.tide, this.front, this.over]) for (const k of c.removeChildren()) k.destroy({ children: true });
-    this.wisp = new Sprite(stamp('glow'));
-    this.wisp.anchor.set(0.5);
-    this.wisp.blendMode = 'add';
-    this.wisp.alpha = 0;
     this.aim = new Graphics();
+    this.flora.clear();
+    this.drops.clear();
+    this.guide.hide();
+    this.wake = { x: 0, y: 0, r: 0, on: false, k: 0 };
+    light.uniforms.uWake.set([0, 0, 0, 0]);
+    light.uniforms.uFar.set([0, 0, 0, 0]);
     this.mids = [];
+    this.dawn = 0;
     this.liquids = [];
     this.flood = null;
     this.plats = [];
@@ -223,10 +231,43 @@ export class Stage {
         this.fgBits.push({ s, x, top, par: rng.range(1.22, 1.36) });
       }
     this.creatures.load(sim);
-    this.over.addChild(this.wisp, this.aim);
+    this.tops = tops;
+    this.over.addChild(this.aim);
     for (const a of sim.actors) this.addCat(a);
     const a = sim.actors[0];
     if (a) this.snap(a);
+  }
+
+  private tops: Line[] = [];
+  /** Flowers wait where the light has not been yet. Cells it already passed stand open from the start. */
+  grow(known: Set<number>, awake: boolean) {
+    this.flora.clear();
+    this.flora.load(this.L, this.tops, this.pal, known, awake);
+    if (awake) this.wake = { x: 0, y: 0, r: 1e5, on: true, k: 1 };
+  }
+  /** The guardian is gone and the region opens around the place where it fell. */
+  awaken(x: number, y: number) {
+    this.wake = { x, y, r: 0, on: true, k: 1 };
+  }
+  get waking() {
+    return this.wake.on && this.wake.r < 9e4;
+  }
+
+  /** The same place with everything that lives in it back where it started. */
+  renew(sim: Sim) {
+    this.creatures.clear();
+    for (const k of this.life.removeChildren()) k.destroy({ children: true });
+    for (const k of this.over.removeChildren()) {
+      if (k === this.aim || this.isBeam(k)) this.over.addChild(k);
+      else k.destroy({ children: true });
+    }
+    this.cats = [];
+    this.creatures.load(sim);
+    this.over.addChild(this.aim);
+    for (const a of sim.actors) this.addCat(a);
+  }
+  private isBeam(k: Container) {
+    return this.beams.some((b) => b.mesh === k);
   }
 
   addCat(a: Actor, spirit = false) {
@@ -467,7 +508,7 @@ export class Stage {
       mesh.position.set(b.x, b.y);
       this.over.addChild(mesh);
       const glow = this.glowAt(things, b.vertical ? b.x : b.x + b.len / 2, b.vertical ? b.y + b.len - 8 : b.y, 120, pal.glow, 0);
-      this.beams.push({ group, glow });
+      this.beams.push({ mesh, group, glow });
     }
   }
 
@@ -544,6 +585,18 @@ export class Stage {
     void this.camVY;
   }
 
+  /** Lets the frame ride along with something other than the cat. */
+  carry(x: number, y: number, dt: number, rate = 9) {
+    this.zoom = damp(this.zoom, 1, 2.6, dt);
+    this.zoomPulse = damp(this.zoomPulse, 0, 7, dt);
+    this.cam.z = this.cam.h / (this.baseH * this.zoom);
+    this.cam.x = damp(this.cam.x, x, rate, dt);
+    this.cam.y = damp(this.cam.y, y - this.lift, rate, dt);
+    this.anchorY = y;
+    this.look = 0;
+    this.clampCam();
+  }
+
   screen(x: number, y: number): [number, number] {
     return [(x - this.cam.x) * this.cam.z + this.cam.w / 2, (y - this.cam.y) * this.cam.z + this.cam.h / 2];
   }
@@ -587,20 +640,11 @@ export class Stage {
     this.layers(cx, cy, hw, hh, t);
     this.mechanisms(sim, g, t, lead);
     this.creatures.frame(sim, g, dt);
+    this.stir(dt, t, cx, cy, hw, hh, lead, sim.actors[0]?.vx ?? 0);
     sim.actors.forEach((a, i) => this.cats[i]?.frame(a, posed[i] ?? a, g, dt));
     this.liquid(sim, cx, cy, hw, hh, dt);
     this.air(dt, cx, cy, hw, hh);
     this.fx.step(g);
-    // light that waits at the next place to go
-    const w = L.path[Math.min(L.path.length - 1, sim.way + 1)];
-    this.wispA = damp(this.wispA, this.wispOn ? 1 : 0, 2.4, dt);
-    if (w) {
-      this.wisp.position.set(damp(this.wisp.x, w[0], 2, dt), damp(this.wisp.y, w[1] - 26 + Math.sin(t * 2.1) * 9, 2, dt));
-      this.wisp.scale.set(0.62 + Math.sin(t * 3.4) * 0.07);
-      this.wisp.tint = 0xfff0b8;
-      this.wisp.alpha = this.wispA * 0.95;
-      if (this.wispA > 0.4 && Math.random() < dt * 9) this.fx.put('dot', this.wisp.x, this.wisp.y, { vx: (Math.random() - 0.5) * 30, vy: 24, life: 0.9, s0: 0.24, s1: 0, tint: 0xffe9a8 });
-    }
     // aiming the resonance
     this.aim.clear();
     const a = sim.actors[0];
@@ -621,6 +665,27 @@ export class Stage {
       this.aim.arc(bx, by, 49, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left).stroke({ color: 0xffffff, width: 3, alpha: 0.85 });
     }
   }
+  /** Everything that answers to the light: flowers, drops, and the wave that wakes a region. */
+  private stir(dt: number, t: number, cx: number, cy: number, hw: number, hh: number, lead: { x: number; y: number }, vx: number) {
+    const w = this.wake;
+    if (w.on && w.r < 9e4) {
+      w.r += dt * (210 + w.r * 0.8);
+      this.flora.wave(w.x, w.y, w.r);
+      if (Math.random() < dt * 50) {
+        const a = Math.random() * Math.PI * 2;
+        const x = w.x + Math.cos(a) * w.r,
+          y = w.y + Math.sin(a) * w.r;
+        if (Math.abs(x - cx) < hw && Math.abs(y - cy) < hh) this.fx.put('petal', x, y, { vx: Math.cos(a) * 120, vy: Math.sin(a) * 120 - 40, drag: 1.4, vr: 3, life: 1.6, s0: 0.6, s1: 0.1, tint: this.pal.spark });
+      }
+      if (w.r > Math.max(this.L.w, this.L.h) * 1.2) w.r = 1e5;
+    }
+    light.uniforms.uWake.set([w.x, w.y, w.r, w.on ? w.k : 0]);
+    light.uniforms.uFar.set([w.x - cx, w.y - cy, w.r, w.on ? w.k : 0]);
+    this.dawn = damp(this.dawn, w.on ? 1 : 0, w.r > 9e4 && this.dawn < 0.01 ? 60 : 0.8, dt);
+    this.flora.frame(dt, t, { x: lead?.x ?? 0, y: lead?.y ?? 0, vx }, { x: cx, y: cy }, hw, hh);
+    this.drops.frame(dt, t, { x: cx, y: cy }, hw, hh);
+  }
+  private dawn = 0;
   bashAt(sim: Sim, a: Actor): [number, number] {
     if (a.bashK === 0) return sim.L.lanterns[a.bashI] as [number, number];
     const o = a.bashK === 1 ? sim.shots[a.bashI] : sim.enemies[a.bashI];
@@ -648,7 +713,7 @@ export class Stage {
     this.shaftBits.forEach((b, i) => {
       const x = (((i * 311 - cx * 0.36) % span) + span) % span;
       b.s.position.set(x - hw - 250, -hh - 120);
-      b.s.alpha = b.a * (0.55 + 0.45 * Math.sin(t * 0.42 + b.ph));
+      b.s.alpha = b.a * (0.55 + 0.45 * Math.sin(t * 0.42 + b.ph)) * (1 + this.dawn * 0.8);
     });
     for (const f of this.fgBits) {
       const x = (f.x - cx) * f.par;

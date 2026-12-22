@@ -1,10 +1,11 @@
 import { Container, Rectangle, Sprite, Texture } from 'pixi.js';
 
 /** Every particle and flash comes from one hand drawn atlas, so hundreds of them stay in a single draw call. */
-export type Stamp = 'glow' | 'spark' | 'leaf' | 'petal' | 'smoke' | 'ring' | 'claw' | 'star' | 'shard' | 'dot' | 'drop' | 'shaft' | 'trail';
+export type Stamp = 'glow' | 'spark' | 'leaf' | 'petal' | 'smoke' | 'ring' | 'claw' | 'star' | 'shard' | 'dot' | 'drop' | 'shaft' | 'trail' | 'stem' | 'bloom';
 const CELL: Record<Stamp, [number, number, number, number]> = {
   glow: [0, 0, 128, 128], smoke: [128, 0, 128, 128], ring: [256, 0, 128, 128], star: [384, 0, 128, 128], claw: [0, 128, 256, 256],
   spark: [256, 128, 128, 32], leaf: [256, 160, 48, 32], petal: [304, 160, 32, 32], shard: [336, 160, 40, 40], dot: [384, 128, 32, 32], drop: [416, 128, 32, 48], shaft: [256, 204, 128, 180], trail: [384, 200, 128, 32],
+  stem: [386, 236, 44, 92], bloom: [434, 236, 72, 72],
 };
 let stamps: Record<Stamp, Texture> | null = null;
 export function stamp(n: Stamp): Texture {
@@ -142,6 +143,49 @@ function bake() {
     c.fillRect(384, 200 + y, 128, 1);
   }
   c.globalAlpha = 1;
+  // a stalk with two leaves, rooted at the bottom of its cell
+  c.strokeStyle = c.fillStyle = '#fff';
+  c.lineWidth = 2.6;
+  c.lineCap = 'round';
+  c.beginPath();
+  c.moveTo(408, 327);
+  c.bezierCurveTo(403, 300, 414, 268, 408, 240);
+  c.stroke();
+  for (const [x, y, dx, dy] of [[407, 304, -17, -15], [410, 290, 18, -17]]) {
+    c.beginPath();
+    c.moveTo(x, y);
+    c.quadraticCurveTo(x + dx * 0.25, y + dy * 1.15, x + dx, y + dy);
+    c.quadraticCurveTo(x + dx * 0.95, y + dy * 0.1, x, y);
+    c.fill();
+  }
+  // an open blossom seen a little from the side
+  c.save();
+  c.translate(470, 276);
+  c.scale(1, 0.8);
+  for (const [i, back] of [[0, 1], [1, 1], [4, 1], [2, 0], [3, 0]] as const) {
+    c.save();
+    c.rotate(-Math.PI / 2 + (i * Math.PI * 2) / 5);
+    const p = c.createLinearGradient(3, 0, 32, 0);
+    p.addColorStop(0, back ? '#c9d6d8' : '#e6ecea');
+    p.addColorStop(1, '#ffffff');
+    c.fillStyle = p;
+    c.beginPath();
+    c.moveTo(2, 0);
+    c.bezierCurveTo(9, -14, 27, -15, 32, -2);
+    c.bezierCurveTo(33, 0, 33, 0, 32, 2);
+    c.bezierCurveTo(27, 15, 9, 14, 2, 0);
+    c.fill();
+    c.restore();
+  }
+  c.fillStyle = '#ffdf8e';
+  c.beginPath();
+  c.arc(0, 1, 6.4, 0, 7);
+  c.fill();
+  c.fillStyle = '#fff6d4';
+  c.beginPath();
+  c.arc(-1.4, -1, 3, 0, 7);
+  c.fill();
+  c.restore();
   const source = Texture.from(cv).source;
   const out = {} as Record<Stamp, Texture>;
   for (const k of Object.keys(CELL) as Stamp[]) out[k] = new Texture({ source, frame: new Rectangle(...CELL[k]) });

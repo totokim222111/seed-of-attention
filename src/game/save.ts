@@ -19,6 +19,10 @@ export interface SaveData {
   bosses: string[];
   seen: string[];
   shrines: string[];
+  /** Squares of each region the cat has walked through: flowers stay open there and the map stays drawn. */
+  trail: Record<string, number[]>;
+  /** Drops of light already taken, one bit field per jump. */
+  drops: Record<string, number[]>;
   /** How often the player has shown each skill. The cat may only dream about what it has been shown. */
   taught: Record<GateKind, number>;
   /** Measured on gates the cat never trained on: share cleared before and after the latest dream. */
@@ -38,7 +42,7 @@ export interface SaveData {
 }
 export const noTaught = (): Record<GateKind, number> => ({ hop: 0, double: 0, wall: 0, bash: 0, dash: 0, fight: 0, mix: 0 });
 export const newSave = (): SaveData => ({
-  v: 17, region: 'pond', shrine: '', got: [], doors: [], bells: [], bosses: [], seen: [], shrines: [], taught: noTaught(), dreams: [], hand: newTrace(), report: null, steps: 0, shown: 0, time: 0, deaths: 0, falls: 0, passed: false, finished: false,
+  v: 17, region: 'pond', shrine: '', got: [], doors: [], bells: [], bosses: [], seen: [], shrines: [], trail: {}, drops: {}, taught: noTaught(), dreams: [], hand: newTrace(), report: null, steps: 0, shown: 0, time: 0, deaths: 0, falls: 0, passed: false, finished: false,
 });
 export function loadSave(): SaveData | null {
   try {

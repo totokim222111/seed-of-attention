@@ -12,6 +12,10 @@ export const light = new UniformGroup({
   uC1: { value: new Float32Array([1, 0.8, 0.4]), type: 'vec3<f32>' },
   /** x, y, speed, radius of the thing that bends the grass */
   uPush: { value: new Float32Array([0, 0, 0, 70]), type: 'vec4<f32>' },
+  /** x, y, radius and strength of the wave that wakes a region once its guardian has fallen */
+  uWake: { value: new Float32Array([0, 0, 0, 0]), type: 'vec4<f32>' },
+  /** the same wave seen by the painted layers behind, which live in the space of the frame */
+  uFar: { value: new Float32Array([0, 0, 0, 0]), type: 'vec4<f32>' },
 });
 
 const VERT = `#version 300 es
@@ -45,6 +49,13 @@ uniform vec4 uL0; uniform vec4 uL1; uniform vec3 uC0; uniform vec3 uC1; uniform 
 vec3 lamps(vec2 w){
   float a = max(0.0, 1.0 - length(w-uL0.xy)/uL0.z); float b = max(0.0, 1.0 - length(w-uL1.xy)/uL1.z);
   return uC0*a*a*uL0.w + uC1*b*b*uL1.w;
+}
+uniform vec4 uWake;
+/** x: already awake, y: the bright front of the wave */
+vec2 wake(vec2 w){
+  float r = length(w - uWake.xy);
+  float f = (r - uWake.z + 120.0)/120.0;
+  return vec2(1.0 - smoothstep(uWake.z - 420.0, uWake.z, r), exp(-f*f)*step(uWake.z, 50000.0))*uWake.w;
 }`;
 
 const GROUND = `#version 300 es
@@ -86,6 +97,9 @@ void main(){
   col *= 1.0 - 0.55*max(0.0,n.y)*exp(-depth/26.0);
   vec3 L = lamps(vW);
   col += L*(t*2.1*exp(-depth/44.0) + shell*0.4);
+  vec2 wk = wake(vW);
+  col += uRim*wk.x*up*(shell*0.42 + broad*0.10 + 0.5*smoothstep(0.80,0.95,noise(vW/6.0))*exp(-depth/16.0));
+  col += uRim*wk.y*(shell*1.6 + broad*0.7 + 0.06);
   float sunk = smoothstep(-2.0, 150.0, vW.y - uWater);
   col = mix(col, uSunk, sunk*0.9);
   finalColor = vec4(col*a, a);
@@ -100,7 +114,8 @@ ${LIT}
 void main(){
   vec4 t = texture(uTex, vUV);
   float f = min(1.0, vFade > 1.0 ? 2.0 - 0.0*vFade : vFade);
-  vec3 c = t.rgb*(uTone + lamps(vW)*0.95);
+  vec2 wk = wake(vW);
+  vec3 c = t.rgb*(uTone*(1.0 + wk.x*0.2 + wk.y*1.4) + lamps(vW)*0.95);
   finalColor = vec4(c, t.a)*clamp(f,0.0,1.0);
 }`;
 
@@ -108,11 +123,17 @@ const PLANE = `#version 300 es
 precision highp float;
 in vec2 vUV; in vec2 vW; in float vFade;
 out vec4 finalColor;
-uniform sampler2D uTex; uniform vec4 uFog; uniform float uGain; uniform vec2 uEdge;
+uniform sampler2D uTex; uniform vec4 uFog; uniform float uGain; uniform vec2 uEdge; uniform vec4 uFar;
 void main(){
   vec4 t = texture(uTex, vUV);
   float v = vFade;
-  vec3 c = mix(t.rgb*uGain, uFog.rgb*t.a, uFog.a*mix(uEdge.x, uEdge.y, v));
+  float r = length(vW - uFar.xy);
+  float on = uFar.w*(1.0 - smoothstep(uFar.z - 620.0, uFar.z, r));
+  float q = (r - uFar.z + 170.0)/190.0;
+  float crest = uFar.w*exp(-q*q)*step(uFar.z, 50000.0);
+  vec3 c = mix(t.rgb*uGain, uFog.rgb*t.a, uFog.a*mix(uEdge.x, uEdge.y, v)*(1.0 - on*0.4));
+  // An awake forest is clearer and a little warmer, never brighter than the path in front of it.
+  c *= 1.0 + on*vec3(0.24, 0.17, 0.10) + crest*vec3(1.1, 1.0, 0.8);
   finalColor = vec4(c, t.a);
 }`;
 

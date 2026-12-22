@@ -7,6 +7,7 @@ import { observe } from '../ai/obs';
 import { REGIONS, regionById } from '../data/regions';
 import { newActor, noInput, Sim, type Ev, type Inp } from '../core/sim';
 import { PATTERN_NAME } from '../core/boss';
+import { Lead } from './lead';
 import { Runner, veil, wait, type Ctx, type Scene } from './loop';
 import { writeSave, type SaveData } from './save';
 import type { Song } from './sound';
@@ -35,8 +36,6 @@ export class Journey implements Scene {
   private count: Record<string, number> = {};
   private falls = new Map<string, number>();
   private near = '';
-  private idle = 0;
-  private wayMark = 0;
   private pattern = '';
   private patternT = 0;
   private told = new Set<string>();
@@ -48,6 +47,9 @@ export class Journey implements Scene {
   private skillNow: GateKind = 'hop';
   private skillT = 0;
   private deadT = -1;
+  /** The light is on its way home with the cat. */
+  private home: { x: number; y: number; far: boolean } | null = null;
+  readonly lead: Lead;
   private bossT = 0;
   private dirty = 0;
   /** Rises with every arrival and departure. Work that began in an earlier visit stops when it wakes up. */
@@ -55,6 +57,12 @@ export class Journey implements Scene {
 
   constructor(readonly c: Ctx, readonly save: SaveData, readonly hooks: JourneyHooks) {
     this.watch = new Watch(save.hand);
+    this.lead = new Lead(c, save);
+  }
+  /** The narrator is the light itself, so it glows with every line. */
+  private say(text: string, sec?: number) {
+    this.c.hud.whisper(text, sec);
+    this.lead.say(sec ?? Math.max(3, text.length * 0.11));
   }
 
   async enter(id: string, at: string, title = true) {
@@ -65,53 +73,17 @@ export class Journey implements Scene {
     const L = region.make();
     await c.art.biome(L.biome, L.boss?.kind);
     if (visit !== this.visit) return;
-    const sim = (this.sim = new Sim(L, (Date.now() & 0xffff) + 1));
-    sim.loose = true;
-    sim.got = save.got.filter((g) => L.pickups.some((p) => p.id === g));
-    for (const r of REGIONS) if (r.ability && save.got.includes(`${r.id}:${r.ability}`)) sim.skills[r.ability] = true;
-    L.doors.forEach((d, i) => save.doors.includes(d.id) && (sim.doors[i] = 1));
-    L.bells.forEach((_, i) => save.bells.includes(`${id}:${i}`) && (sim.bells[i] = 1));
-    if (sim.boss && save.bosses.includes(sim.boss.k)) {
-      sim.boss.hp = 0;
-      c.stage.creatures.bossGone = 1;
-    }
-    let [x, y] = L.spawn;
-    let face = 1;
     const shrine = L.shrines.find((s) => s.id === at);
-    if (shrine) [x, y] = [shrine.x + 46, shrine.y - 20];
-    else if (at === 'end') {
-      const p = L.portals.filter((q) => q.at === 'start').pop();
-      if (p) {
-        x = p.x - 90;
-        y = p.y + p.h - 40;
-        face = -1;
-      }
-    }
-    const max = petalsFor(save, c.set.gentle);
-    const a = newActor(x, y, max);
-    a.face = face;
-    sim.actors = [a];
-    let best = 1e9;
-    L.path.forEach((p, i) => {
-      const d = Math.hypot(p[0] - x, p[1] - y);
-      if (d < best) {
-        best = d;
-        sim.way = i;
-      }
-    });
-    this.wayMark = sim.way;
     save.region = id;
     if (!shrine) save.shrine = at;
     writeSave(save);
+    const sim = this.wake(L, at);
+    const a = sim.actors[0];
     c.stage.load(sim);
+    c.stage.grow(new Set(save.trail[id] ?? []), !!sim.boss && sim.boss.hp <= 0);
     if (sim.boss && sim.boss.hp <= 0) c.stage.creatures.bossGone = 1;
-    this.run = new Runner(c, sim);
-    this.run.onEvent = (e) => this.on(e);
-    this.deadT = -1;
-    this.near = shrine ? shrine.id : '';
-    this.pending = [];
-    this.win = [];
-    this.winObs = null;
+    this.lead.load(sim);
+    c.stage.guide.place(a.x + 30 * a.face, a.y - 60);
     c.hud.show(true);
     c.hud.bossBar(null);
     c.hud.skills(sim.skills);
@@ -125,10 +97,56 @@ export class Journey implements Scene {
     if (title && visit === this.visit) c.hud.region(region.name, region.about);
   }
 
+  /** A body at a place of rest, with everything the journey has already changed. */
+  private wake(L: Level, at: string): Sim {
+    const { c, save } = this;
+    const sim = (this.sim = new Sim(L, (Date.now() & 0xffff) + 1));
+    sim.loose = true;
+    sim.got = save.got.filter((g) => L.pickups.some((p) => p.id === g));
+    for (const r of REGIONS) if (r.ability && save.got.includes(`${r.id}:${r.ability}`)) sim.skills[r.ability] = true;
+    L.doors.forEach((d, i) => save.doors.includes(d.id) && (sim.doors[i] = 1));
+    L.bells.forEach((_, i) => save.bells.includes(`${L.id}:${i}`) && (sim.bells[i] = 1));
+    if (sim.boss && save.bosses.includes(sim.boss.k)) sim.boss.hp = 0;
+    const [x, y, face] = this.restAt(L, at);
+    const a = newActor(x, y, petalsFor(save, c.set.gentle));
+    a.face = face;
+    sim.actors = [a];
+    let best = 1e9;
+    L.path.forEach((p, i) => {
+      const d = Math.hypot(p[0] - x, p[1] - y);
+      if (d < best) {
+        best = d;
+        sim.way = i;
+      }
+    });
+    this.run = new Runner(c, sim);
+    this.run.onEvent = (e) => this.on(e);
+    this.deadT = -1;
+    this.home = null;
+    this.near = L.shrines.some((s) => s.id === at) ? at : '';
+    this.pending = [];
+    this.win = [];
+    this.winObs = null;
+    return sim;
+  }
+  private restAt(L: Level, at: string): [number, number, number] {
+    const s = L.shrines.find((q) => q.id === at);
+    if (s) return [s.x + 46, s.y - 20, 1];
+    if (at === 'end') {
+      const p = L.portals.filter((q) => q.at === 'start').pop();
+      if (p) return [p.x - 90, p.y + p.h - 40, -1];
+    }
+    return [L.spawn[0], L.spawn[1], 1];
+  }
+
   update(dt: number) {
     const { c, sim } = this;
     if (this.busy || !sim) {
       if (this.run && c.stage.L === this.sim.L) c.stage.frame(this.sim, dt, 0.6, this.run.posed);
+      return;
+    }
+    if (this.home) {
+      this.goHome(dt);
       return;
     }
     const a = sim.actors[0];
@@ -136,13 +154,63 @@ export class Journey implements Scene {
     const slow = this.run.run(dt, () => this.step());
     this.save.time += dt;
     this.world(dt);
+    // World rules may have replaced the whole set, for example by returning from a fall.
+    if (this.sim !== sim || this.busy) return;
     const p = this.run.posed[0];
+    if (this.home || this.deadT > 0.2) this.lead.carrying(dt);
+    else this.lead.update(dt * Math.max(0.15, slow), sim);
     c.stage.follow(sim, p.x, p.y, dt);
     c.stage.frame(sim, dt, slow, this.run.posed);
     c.feel.motion(sim, dt * slow);
     c.hud.life(a.hp, a.maxHp, a.breath);
     this.bossHud(dt);
     c.hud.frame(dt, sim);
+  }
+
+  /** Death costs a second, not a loading screen: the light carries the cat back and the world is as it was. */
+  private goHome(dt: number) {
+    const { c, sim } = this;
+    const h = this.home!;
+    const slow = this.run.run(dt, () => this.sim.step([noInput()]));
+    const there = this.lead.carrying(dt);
+    const g = c.stage.guide;
+    if (h.far) c.stage.follow(sim, sim.actors[0].x, sim.actors[0].y, dt);
+    else c.stage.carry(g.x, g.y + 30, dt, 11);
+    c.stage.frame(sim, dt, slow, this.run.posed);
+    c.hud.frame(dt, sim);
+    if (!there || h.x < 0) return;
+    if (h.far) {
+      h.x = -1;
+      const visit = this.visit;
+      void veil(true, 170).then(() => {
+        if (visit !== this.visit) return;
+        this.riseAgain(true);
+        void veil(false, 260);
+      });
+    } else this.riseAgain(false);
+  }
+  private riseAgain(cut: boolean) {
+    const { c, save } = this;
+    const L = this.sim.L;
+    const sim = this.wake(L, save.shrine);
+    const a = sim.actors[0];
+    c.stage.renew(sim);
+    if (sim.boss && sim.boss.hp <= 0) c.stage.creatures.bossGone = 1;
+    if (cut) {
+      c.stage.snap(a);
+      c.stage.guide.place(a.x, a.y - 20);
+    }
+    this.lead.reset(sim);
+    c.hud.bossBar(null);
+    c.hud.life(a.hp, a.maxHp, a.breath);
+    c.snd.play(SONGS[L.id] ?? 'pond', 1);
+    c.snd.tone(18000);
+    const { fx } = c.stage;
+    fx.put('ring', a.x, a.y, { s0: 2.2, s1: 0.2, life: 0.34, tint: 0xd8ffff });
+    fx.put('glow', a.x, a.y, { s0: 1.4, s1: 3.6, life: 0.6, tint: 0xffeec4 });
+    fx.burst('petal', a.x, a.y, 14, 210, { drag: 2, g: 50, vr: 4, life: 1, s0: 0.55, s1: 0.1, tint: 0xe8fffa });
+    c.stage.cats[0].hitFlash(1);
+    [2, 5, 9].forEach((n, i) => c.snd.note(n, 0.13, 1.2, i * 0.07));
   }
 
   private step() {
@@ -207,7 +275,7 @@ export class Journey implements Scene {
           if (sim.bells[i] > 0 && !save.bells.includes(id)) save.bells.push(id);
           if (b.x === e.x && b.y === e.y) {
             const need = sim.L.bells.filter((q) => q.door === b.door).length;
-            c.hud.whisper(e.a! < need ? `종 ${e.a} / ${need}` : '길을 막던 뿌리가 풀렸다.', 1.8);
+            this.say(e.a! < need ? `종 ${e.a} / ${need}` : '길을 막던 뿌리가 풀렸다.', 1.8);
           }
         });
         break;
@@ -251,8 +319,8 @@ export class Journey implements Scene {
       if (max > a.maxHp) {
         a.maxHp = max;
         a.hp = max;
-        c.hud.whisper('빛씨앗 셋이 모여 꽃잎이 한 장 늘었다.');
-      } else c.hud.whisper(`빛씨앗을 찾았다. ${3 - (n % 3)}개 더 모으면 꽃잎이 자란다.`);
+        this.say('빛씨앗 셋이 모여 꽃잎이 한 장 늘었다.');
+      } else this.say(`빛씨앗을 찾았다. ${3 - (n % 3)}개 더 모으면 꽃잎이 자란다.`);
     }
     writeSave(save);
   }
@@ -266,14 +334,18 @@ export class Journey implements Scene {
       writeSave(save);
     }
     if (this.deadT >= 0) {
+      if (this.deadT === 0) this.lead.gather(a.x, a.y);
       this.deadT += dt;
-      if (this.deadT > 1.25) {
-        this.deadT = -1;
-        this.busy = true;
-        const visit = this.visit;
-        void veil(true, 420).then(() => {
-          if (visit === this.visit) void this.enter(save.region, save.shrine, false);
-        });
+      if (this.deadT > 0.62 && !this.home) {
+        const [x, y] = this.restAt(L, save.shrine);
+        const d = Math.hypot(x - a.x, y - a.y);
+        const far = d > 2100;
+        this.home = { x, y, far };
+        // A long way home is shown only as a departure. The cut hides the rest.
+        if (far) this.lead.carry(a.x + ((x - a.x) / d) * 700, a.y + ((y - a.y) / d) * 420 - 60, 0.34);
+        else this.lead.carry(x, y, Math.max(0.3, Math.min(0.72, d / 2300)));
+        c.stage.creatures.leave = true;
+        c.hud.bossBar(null);
       }
       c.hud.ask(null);
       return;
@@ -320,15 +392,21 @@ export class Journey implements Scene {
       c.hud.region(BOSS_NAME[b.k], '', true);
       const n = this.falls.get(b.k) ?? 0;
       const lines = BOSS_LINE[b.k];
-      if (n > 0) c.hud.whisper(lines[(n - 1) % lines.length], 6);
+      if (n > 0) this.say(lines[(n - 1) % lines.length], 6);
     }
     if (this.bossT > 0) {
       this.bossT -= dt;
       if (this.bossT <= 0) {
         sim.bossOn = false;
         c.hud.bossBar(null);
-        c.hud.whisper(BOSS_END[b!.k], 4);
+        this.say(BOSS_END[b!.k], 4);
         c.snd.play(SONGS[L.id], 3);
+        c.stage.awaken(b!.x, L.boss!.floor);
+        c.stage.focus = { x: b!.x, y: L.boss!.floor - 200, k: 0.5, h: 1010 };
+        const visit = this.visit;
+        void wait(3400).then(() => visit === this.visit && (c.stage.focus = null));
+        c.snd.fxPlay('echo_bell', 0.5, 0.75, 0, 0.8);
+        [0, 2, 4, 7, 9, 12].forEach((n, i) => c.snd.note(n, 0.1, 2.6, 0.2 + i * 0.22));
       }
     }
     // -- lessons in the world
@@ -347,14 +425,18 @@ export class Journey implements Scene {
     for (const n of L.notes)
       if (Math.hypot(n.x - a.x, n.y - a.y) < n.r && !this.told.has(n.id)) {
         this.told.add(n.id);
-        if (NOTES[n.id]) c.hud.whisper(NOTES[n.id]);
+        if (NOTES[n.id]) this.say(NOTES[n.id]);
+        if (n.id === 'letgo') this.lead.letGo(L.shrines[0].x + 20, L.shrines[0].y - 150);
       }
-    // -- a wisp shows the way only when the player seems lost
-    if (sim.way > this.wayMark) {
-      this.wayMark = sim.way;
-      this.idle = 0;
-    } else this.idle += dt;
-    c.stage.wispOn = this.idle > 9 && !sim.bossOn;
+    // -- a place of rest is safe: nothing thrown at the cat reaches it there
+    for (const q of L.shrines) {
+      if (Math.abs(q.x - a.x) > 900) continue;
+      sim.shots = sim.shots.filter((s) => {
+        if (s.own === 1 || s.k > 1 || Math.hypot(s.x - q.x, s.y - (q.y - 50)) > 165) return true;
+        c.stage.fx.burst('dot', s.x, s.y, 5, 120, { life: 0.4, s0: 0.3, tint: c.stage.pal.spark });
+        return false;
+      });
+    }
   }
   private understood(key: string) {
     const n = this.count;
@@ -424,6 +506,7 @@ export class Journey implements Scene {
     this.c.hud.bossBar(null);
     this.c.hud.hushWhisper();
     this.c.stage.focus = null;
+    this.c.stage.guide.hide();
   }
   get level(): Level {
     return this.sim.L;
