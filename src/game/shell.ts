@@ -62,8 +62,8 @@ export class Shell {
   }
   async start() {
     await this.c.art.common(() => {});
-    this.home();
     for (const id of ['btn-new-game', 'btn-continue']) $<HTMLButtonElement>(id).disabled = false;
+    this.home();
     void this.dreamer.wake().catch(() => {});
   }
 

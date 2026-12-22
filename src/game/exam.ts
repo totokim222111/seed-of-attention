@@ -29,6 +29,8 @@ export class Exam implements Scene {
   /** Falls at this gate so far. */
   private tried = 0;
   falls = 0;
+  /** Times the mist took the cat since it last started this gate. */
+  private slips = 0;
   /** Gates the player chose to walk around. */
   skipped = 0;
   private mode: 'wait' | 'run' | 'down' | 'choice' | 'teach' | 'think' | 'done' = 'wait';
@@ -57,6 +59,7 @@ export class Exam implements Scene {
     c.stage.load(this.sim);
     this.run = new Runner(c, this.sim);
     this.run.onEvent = (e) => {
+      if (e.t === 'fallen' && this.mode === 'run') this.slip();
       if (e.t === 'dead') this.down();
     };
     this.cat = new Pilot(this.dreamer.net!);
@@ -83,15 +86,27 @@ export class Exam implements Scene {
       n = this.save.taught[k];
     this.box.innerHTML = `<div class="seven" role="img" aria-label="일곱 관문 가운데 ${this.gate}곳 통과">${GATE_KINDS.map((_, i) => `<i class="${i < this.gate ? 'yes' : i === this.gate ? 'now' : ''}"></i>`).join('')}</div><p>${GATE_NAME[k]}</p><small>${k === 'mix' ? '배운 것을 모두 이어서' : n ? `네가 ${n}번 보여 줬다` : '한 번도 보여 준 적이 없다'}</small>`;
   }
-  private down() {
+  /** Into the mist and back. The cat tries something else at once, and three in a row are enough to stop and think. */
+  private slip() {
+    this.falls++;
+    this.slips++;
+    this.cat.mind.daring = Math.min(0.5, (this.tried + this.slips) * 0.12);
+    const a = this.sim.actors[0];
+    if (this.slips < 3 && a.hp > 0) return;
+    a.dead = true;
+    this.down(false);
+  }
+  private down(count = true) {
+    if (this.mode === 'down') return;
     this.mode = 'down';
     this.t = 0;
     this.fails++;
     this.tried++;
-    this.falls++;
+    if (count) this.falls++;
   }
   private again(teach = false) {
     const { sim } = this;
+    this.slips = 0;
     sim.load(this.root);
     const g = this.course.gates[this.gate];
     const a = sim.actors[0];
@@ -123,7 +138,7 @@ export class Exam implements Scene {
     const g = this.course.gates[this.gate];
     if ((this.mode === 'run' || this.mode === 'teach') && !a.dead) {
       if (sim.way >= g.way1 && a.ground && Math.hypot(g.goal[0] - a.x, g.goal[1] - a.y) < 100) this.through();
-      else if (this.mode === 'run' && this.cat.still > 7.5) {
+      else if (this.mode === 'run' && this.cat.still > 6) {
         a.dead = true;
         this.down();
       }
@@ -158,7 +173,7 @@ export class Exam implements Scene {
     const { c, sim } = this;
     if (this.mode === 'teach') return void this.taught();
     this.gate++;
-    this.fails = this.tried = 0;
+    this.fails = this.tried = this.slips = 0;
     this.cat.mind.daring = 0;
     const a = sim.actors[0];
     a.hp = a.maxHp;

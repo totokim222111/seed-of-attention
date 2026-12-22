@@ -51,13 +51,19 @@ async function boot() {
   window.addEventListener('pointerdown', wake);
   window.addEventListener('keydown', wake);
   const shell = new Shell(ctx, land);
-  let last = performance.now();
+  let last = performance.now(),
+    bad = 0;
   app.ticker.add(() => {
     const now = performance.now();
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     input.poll();
-    if (!land.blocked()) shell.update(dt);
+    // One bad frame must never stop the clock: an error here would otherwise end the ticker for good.
+    try {
+      if (!land.blocked()) shell.update(dt);
+    } catch (e) {
+      if (bad++ < 5) console.error(e);
+    }
   });
   document.addEventListener('visibilitychange', () => {
     snd.pause(document.hidden);

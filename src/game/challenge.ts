@@ -116,6 +116,10 @@ export class Challenge implements Scene {
     c.stage.load(sim);
     this.run = new Runner(c, sim);
     this.cat = new Pilot(this.net);
+    // Each slip makes the next try a little bolder, until the gate is behind it.
+    this.run.onEvent = (e) => {
+      if (e.t === 'fallen') this.cat.mind.daring = Math.min(0.5, this.cat.mind.daring + 0.12);
+    };
     this.lines = new Futures(c.stage);
     c.hud.show(true);
     c.hud.prepareMap(sim.L);
@@ -167,9 +171,10 @@ export class Challenge implements Scene {
       this.box.querySelector('small')!.textContent = `${Math.floor(this.result.distance).toLocaleString()}m · 수호자 ${this.result.bosses}`;
       const g = this.course!.gates[this.gate];
       if (a.dead) this.end(GATE_NAME[g.kind]);
-      else if (this.cat.still > 9) {
+      else if (this.cat.still > 6) {
         // A cat that cannot find the way loses a petal and tries the gate again.
         this.cat.still = 0;
+        this.cat.mind.daring = Math.min(0.5, this.cat.mind.daring + 0.12);
         a.x = g.start[0];
         a.y = g.start[1];
         a.vx = a.vy = 0;
@@ -183,6 +188,7 @@ export class Challenge implements Scene {
         this.run.reset();
       } else if (sim.way >= g.way1 && a.ground && Math.hypot(g.goal[0] - a.x, g.goal[1] - a.y) < 100) {
         this.gate++;
+        this.cat.mind.daring = 0;
         c.snd.note(3 + this.gate, 0.2, 1.4);
         c.stage.fx.put('ring', a.x, a.y, { s0: 0.4, s1: 2.4, life: 0.8, tint: 0xffe6a4 });
         if (this.gate >= this.course!.gates.length) void this.guardian();

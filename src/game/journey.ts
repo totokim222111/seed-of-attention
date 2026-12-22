@@ -120,7 +120,7 @@ export class Journey implements Scene {
   update(dt: number) {
     const { c, sim } = this;
     if (this.busy || !sim) {
-      if (this.run) c.stage.frame(this.sim, dt, 0.6, this.run.posed);
+      if (this.run && c.stage.L === this.sim.L) c.stage.frame(this.sim, dt, 0.6, this.run.posed);
       return;
     }
     const a = sim.actors[0];

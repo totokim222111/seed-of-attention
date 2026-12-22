@@ -556,6 +556,8 @@ export class Stage {
   // ------------------------------------------------------------------ frame
   /** dt is real time, k is the blend between the last two simulation steps. */
   frame(sim: Sim, dt: number, slow: number, posed: { x: number; y: number }[]) {
+    // Between two scenes the old one may still ask to be drawn. The set on stage is no longer its own.
+    if (sim.L !== this.L) return;
     this.t += dt;
     const g = dt * slow;
     const t = this.t;
