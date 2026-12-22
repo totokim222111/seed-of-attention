@@ -1,6 +1,7 @@
 import type { GateKind } from '../core/course';
 import { BOSS_NAME } from '../core/arena';
 import type { Level } from '../core/level';
+import { Watch } from '../ai/hand';
 import { HOLD, isJump, readAction } from '../ai/actions';
 import { observe } from '../ai/obs';
 import { REGIONS, regionById } from '../data/regions';
@@ -43,6 +44,7 @@ export class Journey implements Scene {
   private winObs: Float32Array | null = null;
   private held = false;
   private pending: { obs: Float32Array; act: number; kind: GateKind; age: number }[] = [];
+  private readonly watch: Watch;
   private skillNow: GateKind = 'hop';
   private skillT = 0;
   private deadT = -1;
@@ -51,7 +53,9 @@ export class Journey implements Scene {
   /** Rises with every arrival and departure. Work that began in an earlier visit stops when it wakes up. */
   private visit = 0;
 
-  constructor(readonly c: Ctx, readonly save: SaveData, readonly hooks: JourneyHooks) {}
+  constructor(readonly c: Ctx, readonly save: SaveData, readonly hooks: JourneyHooks) {
+    this.watch = new Watch(save.hand);
+  }
 
   async enter(id: string, at: string, title = true) {
     this.busy = true;
@@ -156,6 +160,7 @@ export class Journey implements Scene {
     if (this.win.length >= HOLD && a.bashT < 0 && this.winObs) {
       const act = readAction(this.win);
       this.pending.push({ obs: this.winObs, act, kind: this.skillNow, age: 0 });
+      this.watch.move(act, sim);
       this.held = isJump(act);
       this.win = [];
       this.winObs = null;
@@ -172,6 +177,7 @@ export class Journey implements Scene {
     const { c, sim, save } = this;
     if (e.who) return;
     this.count[e.t] = (this.count[e.t] ?? 0) + 1;
+    this.watch.event(e, sim);
     const k = KIND[e.t];
     if (k) {
       save.taught[k]++;

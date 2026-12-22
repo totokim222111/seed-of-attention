@@ -27,6 +27,9 @@ export function remaining(path: Pt[], way: number, x: number, y: number, last: n
   return d;
 }
 
+/** Everything costs the same, standing still a little more. */
+const PLAIN = Array.from({ length: N_ACT }, (_, i) => (i ? 1 : 1.15));
+
 class Heap {
   a: Node[] = [];
   push(n: Node) {
@@ -91,7 +94,7 @@ function foeKey(s: Sim): string {
   return `${g},${k}`;
 }
 
-export function search(sim: Sim, last: number, budget = 5000, held = false, greedy = 1.7): Found {
+export function search(sim: Sim, last: number, budget = 5000, held = false, toll: number[] = PLAIN, greedy = 1.7): Found {
   const path = sim.L.path;
   const heap = new Heap();
   const seen = new Map<string, number>();
@@ -131,7 +134,7 @@ export function search(sim: Sim, last: number, budget = 5000, held = false, gree
       runAction(sim, a, cur.held);
       const b = sim.actors[0];
       if (b.dead) continue;
-      const g = cur.g + 1 + (a === 0 ? 0.15 : 0);
+      const g = cur.g + toll[a];
       const h = est() * greedy + (hp0 - b.hp) * 16;
       const key = `${(b.x / 15) | 0},${(b.y / 15) | 0},${(b.vx / 150) | 0},${(b.vy / 170) | 0},${b.ground ? 1 : 0}${b.dbl ? 1 : 0}${b.dashAir ? 1 : 0}${isJump(a) ? 1 : 0},${sim.way},${foeKey(sim)},${timed ? ((sim.time * 4) | 0) % 13 : 0}`;
       const was = seen.get(key);
@@ -158,7 +161,7 @@ function trace(n: Node): number[] {
 }
 
 /** Time-synchronous search for places where something moves or fights back. */
-export function beam(sim: Sim, last: number, width = 36, depth = 170, held = false): Found {
+export function beam(sim: Sim, last: number, width = 36, depth = 170, held = false, toll: number[] = PLAIN): Found {
   const path = sim.L.path;
   const root = sim.save();
   const hp0 = sim.actors[0].hp;
@@ -191,11 +194,12 @@ export function beam(sim: Sim, last: number, width = 36, depth = 170, held = fal
         runAction(sim, a, cur.held);
         const b = sim.actors[0];
         if (b.dead) continue;
-        const f = est();
+        const g = cur.g + toll[a] - 1;
+        const f = est() + g;
         const key = `${(b.x / 26) | 0},${(b.y / 26) | 0},${(b.vx / 220) | 0},${(b.vy / 260) | 0},${b.ground ? 1 : 0}${b.dbl ? 1 : 0}${b.dashAir ? 1 : 0}${isJump(a) ? 1 : 0},${b.hp},${sim.way},${groupHp(sim, b.x)}`;
         const was = next.get(key);
         if (was && was.f <= f) continue;
-        const node: Node = { s: sim.save(), held: isJump(a), g: t, f, a, p: cur };
+        const node: Node = { s: sim.save(), held: isJump(a), g, f, a, p: cur };
         next.set(key, node);
         if (f < best.f) best = node;
         if (sim.way >= last && b.ground && Math.hypot(path[last][0] - b.x, path[last][1] - b.y) < 78) return { ok: true, actions: trace(node), expanded, end: node.s };
@@ -207,7 +211,7 @@ export function beam(sim: Sim, last: number, width = 36, depth = 170, held = fal
   return { ok: false, actions: trace(best), expanded, end: best.s };
 }
 
-export function solve(sim: Sim, last: number, held = false): Found {
+export function solve(sim: Sim, last: number, held = false, toll: number[] = PLAIN): Found {
   const busy = sim.enemies.some((e) => e.hp > 0);
-  return busy ? beam(sim, last, 36, 170, held) : search(sim, last, 5000, held);
+  return busy ? beam(sim, last, 36, 170, held, toll) : search(sim, last, 5000, held, toll);
 }

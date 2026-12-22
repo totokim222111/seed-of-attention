@@ -97,7 +97,8 @@ export class Feel {
         }
         break;
       case 'swing': {
-        const a = sim.actors[e.who ?? 0];
+        // Each sleeping self runs in a world of its own, where it is the only body.
+        const a = sim.actors[e.who ?? 0] ?? sim.actors[0];
         const d = e.a ?? 0,
           c = e.b ?? 0;
         const rot = d === 1 ? -Math.PI / 2 : d === 2 ? Math.PI / 2 : a.face > 0 ? 0 : Math.PI;

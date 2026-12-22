@@ -10,10 +10,11 @@ import { Exam, LastHall } from './exam';
 import { Hud } from './hud';
 import { Journey, petalsFor } from './journey';
 import { Epilogue } from './epilogue';
+import { cleanOf, dreamLine, hardest, manner, reportCard, slipLine, tally } from './likeness';
 import { veil, wait, type Ctx, type Scene } from './loop';
 import type { MenuKey } from './input';
 import type { Item } from './panel';
-import { hasOldSave, loadSave, newSave, writeSave, writeSettings, type SaveData } from './save';
+import { hasOldSave, loadSave, newSave, writeSave, writeSettings, type Report, type SaveData } from './save';
 import { ENDING, INTRO } from './story';
 
 const ENDLESS = 'endless-v17';
@@ -200,7 +201,7 @@ export class Shell {
     for (const k of this.known(s)) gates[k] = waysFor(this.taught(s, k));
     const bosses: Partial<Record<BossKind, number>> = {};
     for (const b of s.bosses) bosses[b as BossKind] = 3;
-    this.dreamer.want(gates, bosses);
+    this.dreamer.want(gates, bosses, s.hand);
   }
   private known(s: SaveData): GateKind[] {
     return GATE_KINDS.filter((k) => (SKILL[k] ? s.got.some((g) => g.endsWith(':' + SKILL[k])) : k !== 'mix' || ['double', 'wall', 'bash', 'dash'].every((a) => s.got.some((g) => g.endsWith(':' + a)))) && this.taught(s, k) > 0);
@@ -223,7 +224,7 @@ export class Shell {
       return;
     }
     this.want(s);
-    const d = new Dream(this.c, this.dreamer, kind, this.taught(s, kind), biome);
+    const d = new Dream(this.c, this.dreamer, kind, this.taught(s, kind), biome, dreamLine(s.hand));
     this.scene = d;
     void d.learned.then((n) => this.note(s, n));
     await d.begin();
@@ -247,6 +248,7 @@ export class Shell {
     }
     // Whoever has already let go once and only left during the last fight goes straight back to it.
     if (!s.passed || s.finished) {
+      const past = s.report;
       const e = new Exam(this.c, this.dreamer, s);
       this.scene = e;
       await e.begin();
@@ -256,6 +258,7 @@ export class Shell {
       if (this.scene !== e) return;
       e.leave();
       this.dreamer.keep();
+      if (!(await this.report(s, past))) return;
     }
     const h = new LastHall(this.c, this.dreamer, s);
     this.scene = h;
@@ -268,6 +271,36 @@ export class Shell {
     s.finished = true;
     writeSave(s);
     await this.ending(s);
+  }
+  /** What the cat made of the lessons. The player may go back and teach some more before the last room. */
+  private report(s: SaveData, past: Report | null): Promise<boolean> {
+    const r = s.report!,
+      n = cleanOf(r),
+      was = past ? cleanOf(past) : -1;
+    const { panel } = this.c;
+    void veil(false, 500);
+    return new Promise((ok) => {
+      const on = () => {
+        panel.close();
+        ok(true);
+      };
+      panel.show({
+        title: n === 7 ? '일곱 관문을 모두 한\u00a0번에' : n ? `일곱 관문 가운데 ${n}곳을 한\u00a0번에` : '넘어져도 끝까지 건넜다',
+        text: `${tally(r)}${was < 0 || was === n ? '' : ` 지난번에는 ${was}곳이었습니다.`} 너를 닮아 ${manner(r.cat)} 고양이입니다. ${hardest(r, s.hand)}`,
+        body: reportCard(r, s.hand), wide: true,
+        items: [
+          { label: '마지막 방으로', main: true, run: on },
+          ...(n < 7 ? [{ label: '더 가르치고 다시 보기', note: '쉼터에서 다시 꿈꾸면 시험을 새로 봅니다', run: () => {
+            panel.close();
+            s.passed = false;
+            writeSave(s);
+            ok(false);
+            void this.go(s);
+          } }] : []),
+        ],
+        back: () => {},
+      });
+    });
   }
   private async ending(s: SaveData) {
     const best = s.dreams.map((d) => d.after / d.n);
@@ -284,7 +317,7 @@ export class Shell {
       title: '여정의 끝', clear: true,
       body: list([
         ['함께 걸은 시간', clock(s.time)], ['네가 보여 준 동작', `${sum.toLocaleString()}번`], ['꿈에서 찾은 길', `${Object.values(this.dreamer.ways).reduce((a, v) => a + v, 0)}개`],
-        ['처음 보는 길을 건널 확률', best.length ? `${Math.round((best.reduce((a, v) => a + v, 0) / best.length) * 100)}%` : '재지 않음'], ['혼자 넘어진 횟수', `${s.falls}번`],
+        ['처음 보는 길을 건널 확률', best.length ? `${Math.round((best.reduce((a, v) => a + v, 0) / best.length) * 100)}%` : '재지 않음'], ['시험을 한 번에 건넌 곳', s.report ? `일곱 가운데 ${cleanOf(s.report)}곳` : '-'], ['혼자 넘어진 횟수', `${s.falls}번`],
       ]),
       items: [{ label: '제목으로', main: true, note: '이제 고양이의 도전에서 혼자 달릴 수 있어요', run: () => void this.toTitle() }, { label: '고양이 내보내기', note: '배운 것을 파일로 간직합니다', run: () => void this.send(s) }],
       back: () => void this.toTitle(),
@@ -573,7 +606,7 @@ export class Shell {
       const r = rate(k);
       const b = document.createElement('button');
       b.type = 'button';
-      b.innerHTML = `<b>${GATE_NAME[k]}</b><i style="--v:${r ? (r.after / r.n) * 100 : 0}%"></i><small>${r ? `처음 보는 길 ${r.n}곳 중 ${r.after}곳` : '아직 꿈꾸지 않음'} · ${this.taught(s, k)}번 보여 줌</small>`;
+      b.innerHTML = `<b>${GATE_NAME[k]}</b><i style="--v:${r ? (r.after / r.n) * 100 : 0}%"></i><small>${r ? `처음 보는 길 ${r.n}곳 중 ${r.after}곳` : '아직 꿈꾸지 않음'} · ${k === 'fight' || k === 'mix' ? `${this.taught(s, k)}번 보여 줌` : `네 손은 ${s.hand.tries[k] < 8 ? '아직 잘 모름' : slipLine(s.hand, k)}`}</small>`;
       b.onclick = () => {
         panel.close();
         void this.nap(j, k);
@@ -585,7 +618,7 @@ export class Shell {
       { label: '다른 쉼터로', note: `${s.shrines.length}곳을 알고 있어요`, off: s.shrines.length < 2, run: () => this.travel(id) },
     ];
     if (s.passed) items.push({ label: '고양이 내보내기', run: () => void this.send(s) });
-    panel.show({ title: L.shrines.find((q) => q.id === id)?.name || '쉼터', text: known.length ? '무엇을 꿈꿀까요? 여정에서 많이 보여 준 동작일수록 꿈에서 길을 더 많이 찾습니다.' : '', body, items });
+    panel.show({ title: L.shrines.find((q) => q.id === id)?.name || '쉼터', text: known.length ? `고양이는 네 손버릇대로 길을 꿈꿉니다. 지금은 ${manner(s.hand)} 손입니다. 무엇을 꿈꿀까요?` : '', body, items });
   }
   private async nap(j: Journey, k: GateKind) {
     await veil(true, 400);

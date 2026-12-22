@@ -16,7 +16,7 @@ const SIX = 6;
 interface Ghost {
   sim: Sim; mind: Mind; wait: number; tick: number; act: number; held: boolean; done: 0 | 1 | -1; still: number; way: number;
 }
-const COUNT = ['아무도 못 건넜다', '하나가 건넜다', '둘이 건넜다', '셋이 건넜다', '넷이 건넜다', '다섯이 건넜다', '모두 건넜다'];
+const COUNT = ['여섯 중 아무도 못 건넜다', '여섯 중 하나가 건넜다', '여섯 중 둘이 건넜다', '여섯 중 셋이 건넜다', '여섯 중 넷이 건넜다', '여섯 중 다섯이 건넜다', '여섯이 모두 건넜다'];
 /** Subject and object particles depend on the last syllable. */
 export const josa = (w: string, a: string, b: string) => w + ((w.charCodeAt(w.length - 1) - 0xac00) % 28 > 0 ? a : b);
 
@@ -43,7 +43,7 @@ export class Dream implements Scene {
   readonly learned = new Promise<Night>((ok) => (this.know = ok));
   private seed: number;
 
-  constructor(readonly c: Ctx, readonly dreamer: Dreamer, readonly kind: GateKind, readonly shown: number, biome: Biome) {
+  constructor(readonly c: Ctx, readonly dreamer: Dreamer, readonly kind: GateKind, readonly shown: number, biome: Biome, readonly like = '꿈속에서 새 길을 찾는 중') {
     this.over = new Promise((ok) => (this.finish = ok));
     const box = document.getElementById('exam')!;
     box.className = 'exam dreamy';
@@ -196,7 +196,7 @@ export class Dream implements Scene {
     this.t = 0;
     if (this.phase === 'before') {
       this.phase = 'learn';
-      this.say(`여섯 중 ${COUNT[this.count(1)]}.`, '꿈속에서 새 길을 찾는 중');
+      this.say(`${COUNT[this.count(1)]}.`, this.like);
     } else if (this.phase === 'after') {
       this.phase = 'end';
       const n = this.night!;

@@ -17,6 +17,8 @@ export class Pilot {
   private bx = 0;
   private by = 0;
   ms = 0;
+  /** Told about every decision, for whoever keeps count. */
+  onAct: ((act: number) => void) | null = null;
   constructor(net: Net, readonly who = 0) {
     this.mind = new Mind(net);
     // Phones think with fewer futures so that the picture never waits for the thought.
@@ -40,6 +42,7 @@ export class Pilot {
       this.thought = this.mind.think(sim, this.who, goal, true);
       this.ms += (performance.now() - t - this.ms) * 0.05;
       this.act = this.thought.act;
+      this.onAct?.(this.act);
       this.bx = a.x;
       this.by = a.y;
       if (sim.way > this.way) {

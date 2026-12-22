@@ -21,7 +21,7 @@ import { newActor, noInput, Sim } from '../src/core/sim';
 
 const N = Number(process.argv[2] ?? 24);
 const ALL: Ability[] = ['double', 'wall', 'bash', 'dash'];
-const SHOWN = [0, 1, 4, 10, 20, 40];
+const SHOWN = [0, 1, 4, 10, 40];
 const CATS = 4;
 const NIGHTS: GateKind[][] = [['double', 'hop', 'fight'], ['wall'], ['bash'], ['dash'], ['mix']];
 const raw = readFileSync('public/assets/ai/mind.f16');
@@ -122,7 +122,7 @@ else {
       got.push(JSON.parse(stdout));
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(8, availableParallelism() >> 2)) }, work));
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(20, availableParallelism() - 8)) }, work));
   const mean = (v: number[]) => v.reduce((s, q) => s + q, 0) / v.length;
   console.log(`${CATS} cats per row. Unseen gates cleared on the first try, percent (${N} gates per kind), then ${CATS * 5} exam roads.\n`);
   console.log(['shown', 'ways', ...GATE_KINDS, 'all', '| exam gates', 'falls', 'sec'].map((s) => s.padEnd(6)).join(' '));

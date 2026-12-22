@@ -211,6 +211,34 @@ body[data-device='touch'] .prompt { min-height: 48px; padding: 0 20px; border-ra
 .sum { display: grid; grid-template-columns: auto 1fr; gap: 8px 26px; font-size: 17px; margin: 6px 0 16px; }
 .sum dt { color: #b4d0ce; }
 .sum dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+.panel:has(.report) { background: linear-gradient(90deg, #020d15f5, #020d15e6 72%, #020d1599); }
+.report { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 8px clamp(28px, 5vw, 76px); margin: 10px 0 18px; }
+.report ol { list-style: none; }
+.report li { display: grid; grid-template-columns: minmax(0, 1fr) auto 3.4em; gap: 14px; align-items: baseline; padding: 7px 0; font-size: 17px; }
+.report li b { font-weight: 500; color: #d3e8e6; }
+.report li span { color: #ffb9a8; }
+.report li.clean span { color: var(--gold); font-weight: 600; }
+.report li em { font-style: normal; text-align: right; color: #a9c9c7; font-variant-numeric: tabular-nums; }
+.report h3 { font-size: 15px; font-weight: 600; color: #b4d0ce; margin: 8px 0 2px; }
+.alike p { display: flex; gap: 18px; font-size: 14px; margin: 0 0 4px; }
+.alike p b { font-weight: 500; }
+.alike p b::before { content: ''; display: inline-block; width: 16px; height: 5px; border-radius: 5px; margin-right: 7px; vertical-align: 3px; background: var(--c); }
+.alike .you { --c: var(--gold); }
+.alike .cat { --c: var(--cyan); }
+.alike > div { display: grid; grid-template-columns: 1fr 3em; gap: 5px 12px; align-items: center; margin-top: 13px; }
+.alike span { grid-column: 1 / -1; font-size: 16px; }
+.alike i { height: 6px; border-radius: 6px; background: linear-gradient(90deg, var(--c) var(--v), #ffffff24 var(--v)); }
+.alike em { font-style: normal; font-size: 14px; line-height: 1; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .report { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 460px) {
+  .report { margin-block: 4px 8px; }
+  .report li { padding: 2px 0; font-size: 15px; }
+  .report h3 { margin-top: 0; }
+  .alike > div { margin-top: 7px; row-gap: 3px; }
+  .alike span { font-size: 14px; }
+}
 .ranks { list-style: none; max-height: 52dvh; overflow: auto; touch-action: pan-y pinch-zoom; scrollbar-width: thin; scrollbar-color: #6fb5ae66 transparent; }
 .ranks li { display: grid; grid-template-columns: 2.6em 1fr auto 6.5em; gap: 12px; align-items: center; min-height: 44px; font-size: 17px; }
 .ranks b { color: #9dbfbd; font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }

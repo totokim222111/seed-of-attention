@@ -2,6 +2,7 @@
 import type { GateKind } from '../core/course';
 import type { BossKind } from '../core/level';
 import { putMind } from '../game/save';
+import { handOf, type Trace } from './hand';
 import { headOf } from './learn';
 import { Net } from './net';
 import { School, type Book } from './school';
@@ -10,7 +11,7 @@ import { School, type Book } from './school';
 export type Ask =
   | { t: 'wake'; weights: Float32Array; book: Book | null; fresh: boolean }
   | { t: 'show'; obs: Float32Array; act: number; kind: GateKind }
-  | { t: 'want'; gates: Partial<Record<GateKind, number>>; bosses: Partial<Record<BossKind, number>> }
+  | { t: 'want'; gates: Partial<Record<GateKind, number>>; bosses: Partial<Record<BossKind, number>>; trace: Trace }
   | { t: 'dream'; id: number; kind: GateKind; tries: number; trust: number }
   | { t: 'head'; head: Float32Array }
   /** Write everything the cat knows to this device. */
@@ -41,7 +42,9 @@ function nextJob(): (() => unknown) | null {
   }
   if (best) return () => s.practise(best as GateKind);
   for (const [k, n] of Object.entries(want.bosses)) if (s.count(k) < n) return () => s.spar(k as BossKind);
-  return null;
+  // Everything is found. Old ways are walked again with the hand of today.
+  const old = s.stale;
+  return old ? () => s.renew(old) : null;
 }
 /** Writes follow each other, so an old memory can never land on top of a newer one. */
 let disk: Promise<void> = Promise.resolve();
@@ -86,8 +89,11 @@ async function dream(q: Extract<Ask, { t: 'dream' }>, s: School) {
   const before = await measure('before');
   if (s !== school) return;
   const goal = want?.gates[kind] ?? 6;
+  s.fade(kind);
+  // Nobody should wait for a long search. What is left is found while the player walks on.
+  const until = performance.now() + 7000;
   let miss = 0;
-  while (s.count(kind) < goal && miss < 6) {
+  while (s.count(kind) < goal && miss < 6 && performance.now() < until) {
     if (!s.practise(kind)) miss++;
     tell('search', s.count(kind), goal);
     await nap(0);
@@ -131,6 +137,7 @@ self.onmessage = (e: MessageEvent<Ask>) => {
       break;
     case 'want':
       want = m;
+      if (school) school.hand = handOf(m.trace);
       void background();
       break;
     case 'head':

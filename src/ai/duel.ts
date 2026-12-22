@@ -107,7 +107,7 @@ export function wander(rng: Rng, prev: Inp): Inp {
 
 export type Pick = (s: Sim, held: boolean) => number;
 /** Fight once. `habit` drives part of the time so the lesson covers the mistakes the cat really makes. */
-export function duelLesson(kind: BossKind, seed: number, out: Memory[], habit: Pick | null, share: number, limit = 420, replan = 3): { won: boolean; hp: number; steps: number } {
+export function duelLesson(kind: BossKind, seed: number, out: Memory[], habit: Pick | null, share: number, limit = 420, replan = 3, clumsy = 0): { won: boolean; hp: number; steps: number } {
   const rng = new Rng(seed * 31 + 5);
   const partner = kind === 'oracle' && rng.chance(0.5);
   const s = duelSim(kind, seed, partner);
@@ -115,7 +115,9 @@ export function duelLesson(kind: BossKind, seed: number, out: Memory[], habit: P
   let held = false,
     plan: number[] = [],
     other: Inp | null = partner ? noInput() : null,
-    burst = 0;
+    burst = 0,
+    before = 0,
+    late = 0;
   const from = out.length;
   let i = 0;
   for (; i < limit; i++) {
@@ -125,8 +127,13 @@ export function duelLesson(kind: BossKind, seed: number, out: Memory[], habit: P
     if (a.hp <= 1 && rng.chance(0.7)) a.hp = 4;
     if (!plan.length) plan = duelPlan(s, held, other).slice(0, replan);
     const want = plan.shift() ?? 0;
-    let act = want;
-    if (habit && burst <= 0 && rng.chance(share * 0.25)) burst = 2 + rng.int(8);
+    let act = want,
+      lesson = want;
+    // The player's own late answers belong to the lesson too.
+    if (late > 0 || (want !== before && rng.chance(clumsy * 0.4))) {
+      late = late > 0 ? late - 1 : 1 + rng.int(2);
+      act = lesson = legal(s, 0)[before] ? before : 0;
+    } else if (habit && burst <= 0 && rng.chance(share * 0.25)) burst = 2 + rng.int(8);
     if (burst > 0) {
       burst--;
       act = habit!(s, held);
@@ -136,13 +143,14 @@ export function duelLesson(kind: BossKind, seed: number, out: Memory[], habit: P
       while (!ok[act]);
     }
     if (act !== want) plan = [];
+    before = act;
     const obs = observe(s, 0, held);
     const x = a.x, y = a.y, hp = a.hp, bh = s.boss!.hp;
     duelAct(s, act, held, other);
     if (other) other = wander(rng, other);
     held = isJump(act);
     const b = s.actors[0];
-    out.push({ obs, act, lesson: want, value: bh - s.boss!.hp, hurt: b.hp < hp || b.dead ? 1 : 0, dx: (b.x - x) / 60, dy: (b.y - y) / 60, ground: b.ground ? 1 : 0, link: b.dead ? 0 : 1 });
+    out.push({ obs, act, lesson, value: bh - s.boss!.hp, hurt: b.hp < hp || b.dead ? 1 : 0, dx: (b.x - x) / 60, dy: (b.y - y) / 60, ground: b.ground ? 1 : 0, link: b.dead ? 0 : 1 });
   }
   if (out.length) out[out.length - 1].link = 0;
   // The value of a moment in a fight: damage soon to come, minus pain soon to come.
