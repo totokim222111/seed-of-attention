@@ -2,7 +2,8 @@ interface Env {
   DB: D1Database;
 }
 
-const BOARD_RE = /^(endless|daily:\d{4}-\d{2}-\d{2})$/;
+// The rebuilt forest keeps its own endless board so that runs from the earlier edition stay as they were.
+const BOARD_RE = /^(endless|endless-v17|daily:\d{4}-\d{2}-\d{2})$/;
 const MAX_POST_BODY_CHARS = 580_000;
 const MAX_BRAIN_B64 = 520_000; // <= ~385 KB gzipped q16 .brain (real models ~220-260 KB!)
 const MAX_RUNS_PER_BOARD = 50;

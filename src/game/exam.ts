@@ -1,0 +1,392 @@
+import type { Dreamer } from '../ai/dreamer';
+import { headOf } from '../ai/learn';
+import { encode, imagine, Net, policy, sense, SENSE, Z } from '../ai/net';
+import { isJump, N_ACT, readAction, HOLD } from '../ai/actions';
+import { observe } from '../ai/obs';
+import { BOSS_NAME, bossArena } from '../core/arena';
+import { GATE_KINDS, GATE_NAME, makeCourse, type Course, type GateKind } from '../core/course';
+import type { Ability } from '../core/level';
+import { newActor, noInput, Sim, type Inp, type Snap } from '../core/sim';
+import { Runner, veil, wait, type Ctx, type Scene } from './loop';
+import { writeSave, type SaveData } from './save';
+import { petalsFor } from './journey';
+import { Futures, Pilot } from './solo';
+import { BOSS_END, BOSS_LINE } from './story';
+import { josa } from './dream';
+
+const ALL: Ability[] = ['double', 'wall', 'bash', 'dash'];
+
+/** Letting go. The cat runs seven gates with nothing but what it was shown. */
+export class Exam implements Scene {
+  private course!: Course;
+  private sim!: Sim;
+  private run!: Runner;
+  private cat!: Pilot;
+  private lines!: Futures;
+  private gate = 0;
+  private root!: Snap;
+  private fails = 0;
+  /** Falls at this gate so far. */
+  private tried = 0;
+  falls = 0;
+  /** Gates the player chose to walk around. */
+  skipped = 0;
+  private mode: 'wait' | 'run' | 'down' | 'choice' | 'teach' | 'think' | 'done' = 'wait';
+  private t = 0;
+  private inp = noInput();
+  private box = document.getElementById('exam')!;
+  private win: Inp[] = [];
+  private obs: Float32Array | null = null;
+  private held = false;
+  private shown: { obs: Float32Array; act: number }[] = [];
+  private fast = false;
+  private finish!: (ok: boolean) => void;
+  readonly over: Promise<boolean>;
+
+  constructor(readonly c: Ctx, readonly dreamer: Dreamer, readonly save: SaveData) {
+    this.over = new Promise((ok) => (this.finish = ok));
+  }
+  async begin() {
+    const { c } = this;
+    await c.art.biome('spire');
+    this.course = makeCourse(410 + (Date.now() % 9000), GATE_KINDS, (i) => 0.32 + i * 0.075, 'spire', ALL);
+    const L = this.course.level;
+    this.sim = new Sim(L, 7);
+    for (const k of ALL) this.sim.skills[k] = true;
+    this.sim.actors = [newActor(L.spawn[0], L.spawn[1], 5)];
+    c.stage.load(this.sim);
+    this.run = new Runner(c, this.sim);
+    this.run.onEvent = (e) => {
+      if (e.t === 'dead') this.down();
+    };
+    this.cat = new Pilot(this.dreamer.net!);
+    this.lines = new Futures(c.stage);
+    this.root = this.sim.save();
+    c.hud.show(true);
+    c.hud.root.classList.add('watch');
+    c.hud.prepareMap(L);
+    c.hud.skills(this.sim.skills);
+    c.snd.play('spire');
+    c.snd.tone(18000);
+    this.box.hidden = false;
+    this.box.className = 'exam';
+    this.header();
+    await veil(false, 700);
+    c.hud.region('손을 놓는 시험', '이제 고양이 혼자 달립니다', true);
+    this.t = 0;
+  }
+  private get kind() {
+    return this.course.gates[this.gate].kind;
+  }
+  private header() {
+    const k = this.kind,
+      n = this.save.taught[k];
+    this.box.innerHTML = `<div class="seven" role="img" aria-label="일곱 관문 가운데 ${this.gate}곳 통과">${GATE_KINDS.map((_, i) => `<i class="${i < this.gate ? 'yes' : i === this.gate ? 'now' : ''}"></i>`).join('')}</div><p>${GATE_NAME[k]}</p><small>${k === 'mix' ? '배운 것을 모두 이어서' : n ? `네가 ${n}번 보여 줬다` : '한 번도 보여 준 적이 없다'}</small>`;
+  }
+  private down() {
+    this.mode = 'down';
+    this.t = 0;
+    this.fails++;
+    this.tried++;
+    this.falls++;
+  }
+  private again(teach = false) {
+    const { sim } = this;
+    sim.load(this.root);
+    const g = this.course.gates[this.gate];
+    const a = sim.actors[0];
+    Object.assign(a, newActor(g.start[0] + (teach ? 0 : (Math.random() - 0.5) * 50), g.start[1], 5));
+    sim.way = g.way0;
+    this.cat.reset(sim);
+    this.cat.mind.daring = Math.min(0.5, this.tried * 0.12);
+    this.run.reset();
+    this.c.stage.fx.put('ring', a.x, a.y, { s0: 1.6, s1: 0.2, life: 0.5, tint: 0xffe6a4 });
+    this.c.snd.note(3, 0.2, 1);
+  }
+
+  update(dt: number) {
+    if (!this.run || this.mode === 'done') return;
+    const { c, sim } = this;
+    const a = sim.actors[0];
+    this.t += dt;
+    this.run.speed = this.fast && this.mode === 'run' ? 2.2 : 1;
+    c.input.aimFrom = this.mode === 'teach' && a.bashT >= 0 ? c.stage.screen(...c.stage.bashAt(sim, a)) : null;
+    const slow = this.run.run(dt, () => this.step());
+    if (this.mode === 'wait' && this.t > 3) this.mode = 'run';
+    if (this.mode === 'down' && this.t > 1.1) {
+      if (this.fails >= 2) this.offer();
+      else {
+        this.again();
+        this.mode = 'run';
+      }
+    }
+    const g = this.course.gates[this.gate];
+    if ((this.mode === 'run' || this.mode === 'teach') && !a.dead) {
+      if (sim.way >= g.way1 && a.ground && Math.hypot(g.goal[0] - a.x, g.goal[1] - a.y) < 100) this.through();
+      else if (this.mode === 'run' && this.cat.still > 7.5) {
+        a.dead = true;
+        this.down();
+      }
+    }
+    const p = this.run.posed[0];
+    c.stage.follow(sim, p.x, p.y, dt);
+    c.stage.frame(sim, dt, slow, this.run.posed);
+    c.feel.motion(sim, dt * slow);
+    this.lines.frame(this.cat, dt, this.mode === 'run');
+    c.hud.life(a.hp, a.maxHp, a.breath);
+    c.hud.frame(dt, sim);
+    if (this.mode === 'run') c.hud.ask(this.fast ? '천천히 보기' : '빨리 보기', c.stage.cam.w - 92, c.stage.cam.h - 22);
+    else if (this.mode !== 'choice') c.hud.ask(null);
+  }
+  private step() {
+    const { sim } = this;
+    if (this.mode === 'teach') {
+      const a = sim.actors[0];
+      const i = this.c.input.step(this.inp);
+      if (a.bashT < 0 && !this.win.length) this.obs = observe(sim, 0, this.held);
+      if (a.bashT < 0 || i.bash) this.win.push({ ...i });
+      sim.step([i]);
+      if (this.win.length >= HOLD && a.bashT < 0 && this.obs) {
+        const act = readAction(this.win);
+        if (act) this.shown.push({ obs: this.obs, act });
+        this.held = isJump(act);
+        this.win = [];
+      }
+    } else sim.step([this.mode === 'run' ? this.cat.drive(sim) : noInput()]);
+  }
+  private through() {
+    const { c, sim } = this;
+    if (this.mode === 'teach') return void this.taught();
+    this.gate++;
+    this.fails = this.tried = 0;
+    this.cat.mind.daring = 0;
+    const a = sim.actors[0];
+    a.hp = a.maxHp;
+    c.stage.fx.put('ring', a.x, a.y, { s0: 0.4, s1: 3, life: 0.9, tint: 0xffe6a4 });
+    c.stage.fx.burst('dot', a.x, a.y, 26, 240, { from: -Math.PI / 2, spread: 2.6, g: 160, life: 1.2, s0: 0.45, tint: 0xffe6a4 });
+    [4, 6, 9].forEach((n, i) => c.snd.note(n, 0.2, 1.5, i * 0.1));
+    if (this.gate >= this.course.gates.length) {
+      this.gate = this.course.gates.length - 1;
+      this.mode = 'done';
+      void this.pass();
+      return;
+    }
+    this.root = sim.save();
+    this.cat.still = 0;
+    this.header();
+  }
+  private async pass() {
+    this.box.hidden = true;
+    this.save.passed = true;
+    writeSave(this.save);
+    this.c.hud.region('혼자서 해냈다', this.skipped ? `일곱 관문 가운데 ${7 - this.skipped}곳을 건넜다` : this.falls ? `${this.falls}번 넘어지고, ${this.falls}번 다시 일어났다` : '한 번도 넘어지지 않았다', true);
+    this.mode = 'wait';
+    this.t = -99;
+    await wait(3000);
+    this.finish(true);
+  }
+  private offer() {
+    this.mode = 'choice';
+    const name = GATE_NAME[this.kind];
+    this.c.panel.show({
+      title: '고양이가 멈칫합니다', text: `${josa(name, '이', '가')} 아직 어려운가 봐요. 한 번 더 보여 주면 바로 떠올릴 수 있어요.`,
+      items: [
+        { label: '직접 보여 주기', main: true, note: '이 관문을 네가 건너면 고양이가 다시 배웁니다', run: () => { this.c.panel.close(); this.again(true); this.shown = []; this.win = []; this.mode = 'teach'; this.c.hud.whisper('끝까지 건너가 보자.'); } },
+        ...(this.tried >= 4 ? [{ label: '이 관문은 돌아가기', note: '건너지 못한 관문으로 남습니다', run: () => { this.c.panel.close(); this.around(); } }] : []),
+        { label: '믿고 지켜보기', run: () => { this.c.panel.close(); this.fails = 0; this.again(); this.mode = 'run'; } },
+      ],
+      back: () => { this.c.panel.close(); this.fails = 0; this.again(); this.mode = 'run'; },
+    });
+  }
+  private around() {
+    const { sim } = this;
+    const g = this.course.gates[this.gate];
+    this.again();
+    Object.assign(sim.actors[0], newActor(g.goal[0], g.goal[1] - 6, 5));
+    sim.way = g.way1;
+    this.skipped++;
+    this.run.reset();
+    this.mode = 'run';
+  }
+  private async taught() {
+    this.mode = 'think';
+    const k = this.kind;
+    this.save.taught[k] += 6;
+    writeSave(this.save);
+    for (const s of this.shown) this.dreamer.show(s.obs, s.act, k);
+    this.dreamer.want({ [k]: (this.dreamer.ways[k] ?? 0) + 6 }, {});
+    const tell = this.box.querySelector('small')!;
+    tell.textContent = '방금 본 것을 되새기는 중';
+    const n = await this.dreamer.dream(k, 8, () => {}, 6);
+    this.header();
+    this.box.querySelector('small')!.textContent = `처음 보는 길 ${n.n}곳 중 ${n.before}곳에서 ${n.after}곳으로`;
+    this.fails = 0;
+    this.again();
+    this.mode = 'run';
+  }
+  use() {
+    if (this.mode === 'run') this.fast = !this.fast;
+  }
+  leave() {
+    this.mode = 'done';
+    this.lines?.destroy();
+    this.box.hidden = true;
+    this.c.hud.root.classList.remove('watch');
+    this.c.hud.ask(null);
+    this.c.hud.show(false);
+    this.c.input.aimFrom = null;
+  }
+}
+
+/** The last guardian sees with the cat's own eyes: it imagines what you will do and strikes there. */
+export function oracleSight(sim: Sim, net: Net) {
+  const z = new Float32Array(Z),
+    n = new Float32Array(Z),
+    s = new Float32Array(SENSE),
+    p = new Float32Array(N_ACT);
+  return (who: number, ahead: number) => {
+    const a = sim.actors[who];
+    encode(net, observe(sim, who, a.jumpHold > 0), z);
+    let x = a.x,
+      y = a.y,
+      vx = a.vx;
+    // The first guess is the habit of the body: people keep running the way they run.
+    let act = a.vy < -60 ? (vx > 60 ? 3 : vx < -60 ? 4 : 5) : vx > 60 ? 1 : vx < -60 ? 2 : 0;
+    const k = Math.max(1, Math.round(ahead / 0.1));
+    for (let i = 0; i < k; i++) {
+      imagine(net, z, [act], 1, n);
+      sense(net, n, 1, s);
+      x += s[2] * 60;
+      y += s[3] * 60;
+      z.set(n);
+      if (act >= 3) {
+        policy(net, z, 1, p);
+        act = vx > 60 ? 1 : vx < -60 ? 2 : 0;
+      }
+    }
+    return { x, y };
+  };
+}
+
+/** Two bodies, one fight. If one falls the other holds on until it can stand again. */
+export class LastHall implements Scene {
+  private sim!: Sim;
+  private run!: Runner;
+  private cat!: Pilot;
+  private inp = noInput();
+  private rise = [0, 0];
+  private t = 0;
+  private state: 'intro' | 'fight' | 'lost' | 'won' = 'intro';
+  private tries = 0;
+  private open = false;
+  private finish!: () => void;
+  readonly over: Promise<void>;
+  constructor(readonly c: Ctx, readonly dreamer: Dreamer, readonly save: SaveData) {
+    this.over = new Promise((ok) => (this.finish = ok));
+  }
+  async begin() {
+    const { c } = this;
+    await c.art.biome('spire', 'oracle');
+    const L = bossArena('oracle');
+    const sim = (this.sim = new Sim(L, (Date.now() & 0xffff) + 3));
+    for (const k of ALL) sim.skills[k] = true;
+    const max = petalsFor(this.save, c.set.gentle);
+    sim.actors = [newActor(L.spawn[0] + 60, L.spawn[1], max), newActor(L.spawn[0] - 60, L.spawn[1], 5)];
+    sim.foresee = oracleSight(sim, new Net(this.dreamer.net!.flat));
+    c.stage.load(sim);
+    // The player is the light that led the way here. It finally takes a shape of its own.
+    c.stage.spirit(0);
+    this.run = new Runner(c, sim);
+    this.run.onEvent = (e) => this.on(e);
+    this.cat = new Pilot(this.dreamer.net!, 1);
+    c.hud.show(true);
+    c.hud.prepareMap(L);
+    c.hud.skills(sim.skills);
+    this.state = 'intro';
+    this.t = 0;
+    this.rise = [0, 0];
+    c.snd.play('boss', 0.6);
+    await veil(false, 700);
+    c.hud.region(BOSS_NAME.oracle, this.tries ? '' : '빛이 고양이 곁에 섰다', true);
+    if (this.tries) c.hud.whisper(BOSS_LINE.oracle[(this.tries - 1) % 2], 6);
+    else c.hud.whisper('이번에는 둘이 함께 싸운다. 금빛이 너다.', 5);
+  }
+  private on(e: { t: string; x: number; y: number; who?: number; b?: number }) {
+    const { c } = this;
+    if (e.t === 'foresee-miss' && !this.open) c.hud.whisper(`예측이 빗나갔다. ${e.b ?? 1} / 3`, 1.2);
+    if (e.t === 'dead' && this.state === 'fight') {
+      this.rise[e.who ?? 0] = 6;
+      c.hud.whisper(e.who ? '고양이가 쓰러졌다. 잠시만 버티자.' : '네가 쓰러졌다. 고양이가 버티고 있다.', 3.4);
+    }
+    if (e.t === 'boss-down') {
+      this.state = 'won';
+      this.t = 0;
+      c.hud.whisper(BOSS_END.oracle, 4);
+    }
+  }
+  update(dt: number) {
+    if (!this.run) return;
+    const { c, sim } = this;
+    const [me, cat] = sim.actors;
+    this.t += dt;
+    if (this.state === 'intro' && this.t > 2.6) {
+      this.state = 'fight';
+      sim.bossOn = true;
+    }
+    c.input.aimFrom = me.bashT >= 0 ? c.stage.screen(...c.stage.bashAt(sim, me)) : null;
+    const slow = this.run.run(dt, () => {
+      const i = this.c.input.step(this.inp);
+      if (me.dead) Object.assign(i, noInput());
+      sim.step([i, cat.dead || this.state === 'intro' ? noInput() : this.cat.drive(sim)]);
+    });
+    if (this.state === 'fight') {
+      if (me.dead && cat.dead) {
+        this.state = 'lost';
+        this.t = 0;
+        this.save.deaths++;
+      }
+      sim.actors.forEach((a, i) => {
+        if (!a.dead) return;
+        this.rise[i] -= dt;
+        if (this.rise[i] > 0) return;
+        const other = sim.actors[1 - i];
+        if (other.dead) return;
+        const max = a.maxHp;
+        Object.assign(a, newActor(other.x - other.face * 40, other.y - 20, max));
+        a.hp = 3;
+        a.inv = 2;
+        this.run.reset();
+        c.stage.fx.put('ring', a.x, a.y, { s0: 1.8, s1: 0.2, life: 0.6, tint: i ? 0x9df5ea : 0xffe6a4 });
+        c.snd.note(6, 0.25, 1.4);
+      });
+    }
+    if (this.state === 'lost' && this.t > 1.8) {
+      this.state = 'intro';
+      this.t = -9;
+      this.tries++;
+      void veil(true, 420).then(() => this.begin());
+    }
+    if (this.state === 'won' && this.t > 5) {
+      this.state = 'intro';
+      this.t = -1e9;
+      this.finish();
+    }
+    const b = sim.boss!;
+    this.open = b.open;
+    const p = this.run.posed[me.dead && !cat.dead ? 1 : 0];
+    c.stage.follow(sim, p.x, p.y, dt);
+    c.stage.frame(sim, dt, slow, this.run.posed);
+    c.feel.motion(sim, dt * slow);
+    c.hud.life(me.hp, me.maxHp, me.breath);
+    if (this.state === 'fight') c.hud.bossBar(BOSS_NAME.oracle, b.hp / b.maxHp, b.open ? '빈틈' : '', b.open);
+    else c.hud.bossBar(null);
+    c.hud.frame(dt, sim);
+  }
+  leave() {
+    this.c.hud.bossBar(null);
+    this.c.hud.show(false);
+    this.c.input.aimFrom = null;
+  }
+}
+export { headOf };
+export type { GateKind };

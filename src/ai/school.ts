@@ -1,0 +1,148 @@
+import { GATE_KINDS, type GateKind } from '../core/course';
+import type { Ability, BossKind } from '../core/level';
+import { Rng } from '../core/math';
+import { runAction } from './actions';
+import { duelLesson } from './duel';
+import { HEAD, headOf, Tutor, type Lesson } from './learn';
+import { Mind } from './mind';
+import { encode, Net, Z } from './net';
+import { gateSim, lessonFor, type Memory } from './teach';
+
+export type Topic = GateKind | BossKind;
+const ALL: Ability[] = ['double', 'wall', 'bash', 'dash'];
+const CAP = 1400;
+/** Gates kept aside for measuring. No lesson is ever made from these. */
+const HELD_OUT = 900000;
+
+export interface Book {
+  topics: Record<string, { z: Float32Array; act: Uint8Array; gates: number }>;
+  head: Float32Array;
+}
+
+/** Where the cat learns. Plain code with no browser in it, so the same school runs in tests. */
+export class School {
+  readonly lessons = new Map<string, Lesson[]>();
+  readonly gates = new Map<string, number>();
+  private seed = 1;
+  private rng = new Rng(17);
+  constructor(readonly net: Net) {}
+
+  /** The player did something well. Remember how it felt and what was done. */
+  show(obs: Float32Array, act: number, kind: GateKind) {
+    this.put('show:' + kind, { z: encode(this.net, obs, new Float32Array(Z)), act, w: 1 });
+  }
+  private put(topic: string, l: Lesson) {
+    let a = this.lessons.get(topic);
+    if (!a) this.lessons.set(topic, (a = []));
+    if (a.length < CAP) a.push(l);
+    else a[this.rng.int(CAP)] = l;
+  }
+  count(topic: string) {
+    return this.gates.get(topic) ?? 0;
+  }
+  /** Dream up one new gate and search it until a way through is found. */
+  practise(kind: GateKind): boolean {
+    const n = this.count(kind);
+    const out: Memory[] = [];
+    const s = 5000 + GATE_KINDS.indexOf(kind) * 20011 + n * 17 + this.seed++ * 3;
+    const ok = lessonFor(kind, s, 0.12 + 0.8 * ((n * 0.618) % 1), kind === 'mix' ? ALL : ALL, 2, out);
+    if (ok) {
+      for (const m of out) if (m.lesson >= 0) this.put(kind, { z: encode(this.net, m.obs, new Float32Array(Z)), act: m.lesson, w: 1 });
+      this.gates.set(kind, n + 1);
+    }
+    return ok;
+  }
+  /** Fight a remembered guardian again. Slow, so it happens little by little while the player travels. */
+  spar(boss: BossKind): boolean {
+    const n = this.count(boss);
+    const out: Memory[] = [];
+    const mind = new Mind(this.net);
+    mind.plan = 0;
+    const r = duelLesson(boss, 300 + n * 13 + this.seed++, out, (s, held) => {
+      mind.held = held;
+      return mind.think(s, 0).act;
+    }, n ? 0.6 : 0.2, 260);
+    for (const m of out) if (m.lesson >= 0) this.put(boss, { z: encode(this.net, m.obs, new Float32Array(Z)), act: m.lesson, w: 1 });
+    this.gates.set(boss, n + 1);
+    return r.won;
+  }
+
+  /** Every topic gets the same share of the night, so new tricks do not push old ones out. */
+  *study(steps: number, focus?: Topic, trust = 1): Generator<number> {
+    const names = [...this.lessons.keys()].filter((k) => this.lessons.get(k)!.length >= 24);
+    if (!names.length) return;
+    const bag: string[] = [];
+    for (const n of names) {
+      const w = n === 'show:' + focus ? trust : n.startsWith('show:') ? 1 : n === focus ? 7 : 3;
+      for (let i = 0; i < w; i++) bag.push(n);
+    }
+    const tutor = new Tutor(this.net, this.rng);
+    const mixed: Lesson[] = [];
+    for (let i = 0; i < steps; i++) {
+      mixed.length = 0;
+      for (let k = 0; k < 64; k++) {
+        const l = this.lessons.get(bag[this.rng.int(bag.length)])!;
+        mixed.push(l[this.rng.int(l.length)]);
+      }
+      const u = i / steps;
+      tutor.step(mixed, 64, 2.4e-3 * (u < 0.6 ? 1 : 1 - (u - 0.6) * 2.1));
+      yield u;
+    }
+  }
+
+  /** Try gates never seen before. */
+  *measure(kind: GateKind, n: number): Generator<boolean, number> {
+    let ok = 0;
+    for (let i = 0; i < n; i++) {
+      const won = attempt(this.net, kind, HELD_OUT + i, 0.15 + (0.7 * (i + 0.5)) / n);
+      if (won) ok++;
+      yield won;
+    }
+    return ok;
+  }
+
+  save(): Book {
+    const topics: Book['topics'] = {};
+    for (const [k, a] of this.lessons) {
+      const z = new Float32Array(a.length * Z),
+        act = new Uint8Array(a.length);
+      a.forEach((l, i) => {
+        z.set(l.z, i * Z);
+        act[i] = l.act;
+      });
+      topics[k] = { z, act, gates: this.count(k) };
+    }
+    return { topics, head: headOf(this.net).slice() };
+  }
+  load(b: Book) {
+    if (b.head?.length !== HEAD) return;
+    headOf(this.net).set(b.head);
+    for (const [k, t] of Object.entries(b.topics)) {
+      const a: Lesson[] = [];
+      for (let i = 0; i < t.act.length; i++) a.push({ z: t.z.slice(i * Z, i * Z + Z), act: t.act[i], w: 1 });
+      this.lessons.set(k, a);
+      this.gates.set(k, t.gates);
+    }
+    this.seed = 1 + [...this.gates.values()].reduce((s, v) => s + v, 0);
+  }
+}
+
+export function attempt(net: Net, kind: GateKind, seed: number, d: number): boolean {
+  const { sim, last } = gateSim(kind, seed, d, ALL);
+  const mind = new Mind(net);
+  const [gx, gy] = sim.L.path[last];
+  let still = 0,
+    way = 0;
+  for (let t = 0; t < 260; t++) {
+    const h = mind.held;
+    runAction(sim, mind.think(sim, 0).act, h);
+    const a = sim.actors[0];
+    if (a.dead) return false;
+    if (sim.way >= last && a.ground && Math.hypot(gx - a.x, gy - a.y) < 90) return true;
+    if (sim.way > way) {
+      way = sim.way;
+      still = 0;
+    } else if (++still > 45) return false;
+  }
+  return false;
+}
