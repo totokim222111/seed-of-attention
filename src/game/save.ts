@@ -20,12 +20,14 @@ export interface SaveData {
   shown: number;
   time: number;
   deaths: number;
+  /** Falls of the cat alone in the exam it passed. */
+  falls: number;
   passed: boolean;
   finished: boolean;
 }
 export const noTaught = (): Record<GateKind, number> => ({ hop: 0, double: 0, wall: 0, bash: 0, dash: 0, fight: 0, mix: 0 });
 export const newSave = (): SaveData => ({
-  v: 17, region: 'pond', shrine: '', got: [], doors: [], bells: [], bosses: [], seen: [], shrines: [], taught: noTaught(), dreams: [], steps: 0, shown: 0, time: 0, deaths: 0, passed: false, finished: false,
+  v: 17, region: 'pond', shrine: '', got: [], doors: [], bells: [], bosses: [], seen: [], shrines: [], taught: noTaught(), dreams: [], steps: 0, shown: 0, time: 0, deaths: 0, falls: 0, passed: false, finished: false,
 });
 export function loadSave(): SaveData | null {
   try {

@@ -91,6 +91,8 @@ export class Sim {
   skills: Skills = { double: false, wall: false, bash: false, dash: false };
   /** Falling into water or thorns either costs a petal and returns the cat, or ends a practice run. */
   strict = false;
+  /** Extra room around thorns while searching for lessons, so that no lesson teaches a way that only just works. */
+  care = 0;
   loose = false;
   fx = false;
   events: Ev[] = [];
@@ -292,6 +294,11 @@ export class Sim {
       this.emit('dash', a.x, a.y, a.dashDir, 0, '', who);
     }
 
+    // A jump out of a ground dash keeps the speed. Without this the press would be lost under the dash.
+    if (a.dashT > 0 && a.dashT < DASH_T - 0.045 && free && a.jumpBuf > 0 && (a.ground || a.airT < COYOTE)) {
+      a.dashT = 0;
+      a.vx = a.dashDir * RUN * 1.4;
+    }
     if (a.dashT > 0) {
       a.dashT -= DT;
       a.vx = a.dashDir * DASH;
@@ -380,8 +387,9 @@ export class Sim {
       }
 
     // Hazards
-    if (a.dashT <= 0 || !this.strict)
-      for (const h of L.hazards) if (a.x > h.x - 9 && a.x < h.x + h.w + 9 && a.y > h.y - 9 && a.y < h.y + h.h + 9) return this.fallen(a, who, 'thorn');
+    // The dash goes through thorns just as it goes through light. The rule is the same awake, asleep and in the exam.
+    const near = 9 + this.care;
+    if (a.dashT <= 0) for (const h of L.hazards) if (a.x > h.x - near && a.x < h.x + h.w + near && a.y > h.y - near && a.y < h.y + h.h + near) return this.fallen(a, who, 'thorn');
     for (const w of L.water) if (!w.safe && a.x > w.x && a.x < w.x + w.w && a.y > w.y + 8) return this.fallen(a, who, 'water');
     if (this.riseOn && a.y > this.riseY + 4) return this.fallen(a, who, 'flood');
     if (a.y > L.h + 60) return this.fallen(a, who, 'water');

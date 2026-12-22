@@ -14,6 +14,8 @@ export interface Ctx {
 }
 export interface Scene {
   update(dt: number): void;
+  /** Goes on while a page lies over it. */
+  readonly alive?: boolean;
   /** Escape or the pause button. */
   pause?(): void;
   map?(): void;

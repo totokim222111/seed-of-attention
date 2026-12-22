@@ -19,6 +19,10 @@ export interface GateSpan {
   way0: number;
   way1: number;
 }
+/** A gate is behind the runner once it stands on the last ledge, or on anything past it. Flying over the ledge counts. */
+export const passed = (g: GateSpan, way: number, a: { x: number; y: number; ground: boolean }) =>
+  a.ground && way >= g.way1 && (way > g.way1 || a.x > g.goal[0] || Math.hypot(g.goal[0] - a.x, g.goal[1] - a.y) < 100);
+
 export interface Course {
   level: Level;
   gates: GateSpan[];
@@ -70,9 +74,12 @@ const makers: Record<Exclude<GateKind, 'mix'>, Maker> = {
         c.x += gap;
         c.y = y;
         const x0 = c.x;
-        c.pad(w);
-        if (d > 0.25 && w > 175 && r.chance(0.5)) c.b.thorn(x0 + w * 0.5 - 22, y - 14, 44, 16);
-        c.go([x0 + w * 0.3, y - 17], [x0 + w - 20, y - 17]);
+        // Easy hops are only about distance. Later a thorn may stand where there is room to land before it.
+        const thorn = d > 0.55 && w > 140 && r.chance(0.5);
+        const wide = thorn ? w + 70 : w;
+        c.pad(wide);
+        if (thorn) c.b.thorn(x0 + wide * 0.56 - 20, y - 14, 40, 16);
+        c.go([x0 + wide * 0.3, y - 17], [x0 + wide - 20, y - 17]);
         continue;
       }
       c.y = y;

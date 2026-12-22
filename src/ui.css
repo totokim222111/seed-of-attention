@@ -22,6 +22,8 @@ html, body, #app {
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; touch-action: manipulation; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; border-radius: 6px; }
+/* 제목 화면은 첫 단추에 미리 포커스를 둔다. 표시는 키보드나 패드를 실제로 쓸 때만 켠다. */
+body:not(.kbd) .title-overlay :focus-visible { outline: none; }
 #canvas-mount, #canvas-mount canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 body[data-device='pad'] #canvas-mount canvas { cursor: none; }
 
@@ -47,7 +49,7 @@ body[data-device='pad'] #canvas-mount canvas { cursor: none; }
 #minimap {
   width: clamp(112px, 11.7vw, 150px); aspect-ratio: 300 / 168; opacity: 0.86;
   -webkit-mask: radial-gradient(ellipse 50% 50%, #000 62%, transparent); mask: radial-gradient(ellipse 50% 50%, #000 62%, transparent);
-  background: #041a2280;
+  background: #03161ec7;
 }
 .corner-buttons { display: flex; flex-direction: column; pointer-events: auto; margin-right: -8px; }
 .corner-buttons button { width: 40px; height: 40px; display: grid; place-items: center; opacity: 0.75; }
@@ -113,6 +115,7 @@ kbd {
 .in-menu .hud { opacity: 0; visibility: hidden; }
 .panel { position: fixed; inset: 0; z-index: 30; display: grid; align-items: center; justify-items: start; overflow: hidden; background: linear-gradient(90deg, #020d15f2, #020d15d9 38%, #020d1566 74%, #020d1540); animation: fade 0.2s ease; }
 @keyframes fade { from { opacity: 0; } }
+.panel.clear { background: linear-gradient(90deg, #020d15e6, #020d15b3 34%, #020d1500 66%); }
 .panel-body { width: min(520px, 92vw); max-height: 100dvh; overflow: auto; overscroll-behavior: contain; padding: max(28px, 6dvh) 24px max(28px, 6dvh) max(8vw, var(--safe-l)); animation: slide 0.32s cubic-bezier(0.2, 0.8, 0.3, 1); touch-action: pan-y; scrollbar-width: thin; scrollbar-color: #6fb5ae66 transparent; }
 .panel-body.wide { width: min(1080px, 100vw); padding-right: max(4vw, var(--safe-r)); }
 @keyframes slide { from { translate: -14px 0; opacity: 0; } }
@@ -192,7 +195,8 @@ body[data-device='touch'] .key-hint, body:not([data-device='touch']) .tap-hint {
 .dreaming #canvas-mount canvas { filter: saturate(0.82) hue-rotate(16deg) brightness(1.06); }
 .dreaming #canvas-mount::after { content: ''; position: fixed; inset: 0; background: radial-gradient(ellipse 64% 62% at 50% 52%, transparent 45%, #041726d9 100%); pointer-events: none; }
 .hud.watch .touch { display: none !important; }
-.hud.watch .prompt { pointer-events: auto; cursor: pointer; }
+:is(.bare, .watch) .prompt, body[data-device='touch'] .prompt { pointer-events: auto; cursor: pointer; z-index: 2; }
+body[data-device='touch'] .prompt { min-height: 48px; padding: 0 20px; border-radius: 26px; background: #06252cb8; box-shadow: inset 0 0 0 1.5px #ffe3a1b3; }
 .seven { display: flex; justify-content: center; align-items: center; margin-bottom: 6px; }
 .seven i { width: 10px; height: 10px; margin: 0 clamp(8px, 1vw, 15px); border-radius: 50%; box-shadow: inset 0 0 0 1.5px #dffff699; transition: 0.4s; position: relative; }
 .seven i + i::before { content: ''; position: absolute; right: calc(100% + 4px); top: 4.5px; width: clamp(8px, 1.2vw, 20px); height: 1px; background: #dffff666; }

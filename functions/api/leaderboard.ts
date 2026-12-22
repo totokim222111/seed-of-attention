@@ -60,10 +60,10 @@ function decodeBase64ToBytes(b64: string): Uint8Array | null {
 
 function isValidBrainPayload(bytes: Uint8Array): boolean {
   if (bytes.byteLength < 64 || bytes.byteLength > 400_000) return false;
-  // Accept gzip stream (1f 8b) or raw SEEDBRN1 magic
+  // Accept a gzip stream (1f 8b), or the raw file from browsers without CompressionStream
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) return true;
   const magic = String.fromCharCode(...bytes.slice(0, 8));
-  return magic === 'SEEDBRN1';
+  return magic === 'SEEDBRN1' || magic === 'SEEDCAT2';
 }
 
 function isRecentDailyDate(dateStr: string, now = new Date()): boolean {

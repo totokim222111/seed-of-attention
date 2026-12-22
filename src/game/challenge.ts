@@ -1,6 +1,6 @@
 import type { Net } from '../ai/net';
 import { BOSS_NAME, bossArena } from '../core/arena';
-import { GATE_NAME, makeCourse, type Course, type GateKind } from '../core/course';
+import { GATE_NAME, makeCourse, passed, type Course, type GateKind } from '../core/course';
 import type { Ability, Biome, BossKind } from '../core/level';
 import { Rng } from '../core/math';
 import { newActor, noInput, Sim } from '../core/sim';
@@ -51,6 +51,7 @@ export class Challenge implements Scene {
   private reach = 0;
   private x0 = 0;
   private speed = 1;
+  private gone = false;
   private box = document.getElementById('exam')!;
   private finish!: (r: RunResult | null) => void;
   readonly over: Promise<RunResult | null>;
@@ -63,6 +64,7 @@ export class Challenge implements Scene {
     this.c.hud.root.classList.add('watch');
     const first = roads(this.seed, 0)[0];
     await this.c.art.biome(this.place.biome);
+    if (this.gone) return;
     this.mount(new Sim(makeCourse(this.seed, first.kinds, 0.2, this.place.biome, ALL).level, 1));
     this.box.hidden = true;
     void veil(false, 500);
@@ -89,9 +91,11 @@ export class Challenge implements Scene {
   private async stretch(r: Road) {
     const { c } = this;
     await veil(true, 300);
+    if (this.gone) return;
     const { biome } = this.place;
     const s = this.result.sectors;
     await c.art.biome(biome);
+    if (this.gone) return;
     this.course = makeCourse(this.seed + s * 977, r.kinds, (i) => Math.min(1, 0.22 + s * 0.1 + i * 0.03), biome, ALL);
     const L = this.course.level;
     this.mount(new Sim(L, this.seed + s));
@@ -137,6 +141,7 @@ export class Challenge implements Scene {
     const { boss, biome } = this.place;
     await veil(true, 350);
     await c.art.biome(biome, boss);
+    if (this.gone) return;
     this.mount(new Sim(bossArena(boss, biome), this.seed + 55 + this.result.sectors));
     this.box.hidden = true;
     this.sim.bossOn = true;
@@ -149,7 +154,7 @@ export class Challenge implements Scene {
     c.snd.play('boss', 0.6);
     this.mode = 'boss';
     await veil(false, 500);
-    c.hud.region(BOSS_NAME[boss], '', true);
+    if (!this.gone) c.hud.region(BOSS_NAME[boss], '', true);
   }
 
   update(dt: number) {
@@ -186,7 +191,7 @@ export class Challenge implements Scene {
         }
         this.cat.reset(sim);
         this.run.reset();
-      } else if (sim.way >= g.way1 && a.ground && Math.hypot(g.goal[0] - a.x, g.goal[1] - a.y) < 100) {
+      } else if (passed(g, sim.way, a)) {
         this.gate++;
         this.cat.mind.daring = 0;
         c.snd.note(3 + this.gate, 0.2, 1.4);
@@ -222,14 +227,18 @@ export class Challenge implements Scene {
     this.result.distance = Math.floor(this.result.distance);
     setTimeout(() => this.finish(this.result), 1500);
   }
+  /** Stopping at a fork keeps what was run so far. */
   private quit() {
     this.c.panel.close();
-    this.finish(null);
+    const r = this.result;
+    r.distance = Math.floor(r.distance);
+    this.finish(r.sectors ? r : null);
   }
   use() {
     this.speed = this.speed > 1 ? 1 : 2.5;
   }
   leave() {
+    this.gone = true;
     this.mode = 'over';
     this.lines?.destroy();
     this.lines = null;

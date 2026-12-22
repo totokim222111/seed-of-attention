@@ -1,6 +1,7 @@
 import { noInput, type Inp } from '../core/sim';
 
 export type Device = 'key' | 'pad' | 'touch';
+export type MenuKey = 'up' | 'down' | 'left' | 'right' | 'ok' | 'back';
 const KEYS: Record<string, string> = {
   ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd',
   Space: 'jump', KeyZ: 'jump', KeyJ: 'atk', KeyX: 'atk', ShiftLeft: 'dash', ShiftRight: 'dash', KeyK: 'dash', KeyC: 'dash', KeyL: 'bash', KeyF: 'bash', KeyV: 'bash', KeyE: 'use', Enter: 'use',
@@ -20,8 +21,15 @@ export class Input {
   onDevice: (d: Device) => void = () => {};
   onUse: () => void = () => {};
   onKey: (code: string) => boolean = () => false;
+  /** A pad moving through pages. True when a page took it, so the cat does not hear the same press. */
+  onMenu: (k: MenuKey) => boolean = () => false;
+  private nav = '';
+  private navT = 0;
 
   constructor(canvas: HTMLElement) {
+    const marks = (on: boolean) => document.body.classList.toggle('kbd', on);
+    window.addEventListener('pointerdown', () => marks(false), true);
+    window.addEventListener('keydown', () => marks(true), true);
     window.addEventListener('keydown', (e) => {
       if (e.repeat || (e.target instanceof HTMLInputElement && e.target.type === 'text')) return;
       this.set('key');
@@ -89,12 +97,20 @@ export class Input {
     on.forEach((v, i) => {
       if (v && !this.pad[i]) {
         this.set('pad');
+        if (i < 2 && this.onMenu(i ? 'back' : 'ok')) return;
         if (!this.muted) this.press(map[i]);
       } else if (!v && this.pad[i] && !on.some((o, k) => o && map[k] === map[i])) this.release(map[i]);
     });
     const dead = (v: number) => (Math.abs(v) < 0.24 ? 0 : v);
     const x = dead(g.axes[0] ?? 0) || (g.buttons[15]?.pressed ? 1 : g.buttons[14]?.pressed ? -1 : 0),
       y = dead(g.axes[1] ?? 0) || (g.buttons[13]?.pressed ? 1 : g.buttons[12]?.pressed ? -1 : 0);
+    const way = Math.max(Math.abs(x), Math.abs(y)) < 0.6 ? '' : Math.abs(x) > Math.abs(y) ? (x > 0 ? 'right' : 'left') : y > 0 ? 'down' : 'up';
+    const now = performance.now();
+    if (way && (way !== this.nav || now > this.navT)) {
+      this.navT = now + (way === this.nav ? 130 : 420);
+      if (this.onMenu(way as MenuKey)) document.body.classList.add('kbd');
+    }
+    this.nav = way;
     if (x || y) {
       this.set('pad');
       this.stick.on = true;

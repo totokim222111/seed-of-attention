@@ -56,6 +56,7 @@ export function remember(sim: Sim, actions: number[], held: boolean, out: Memory
 /** Solve a gate, then stumble on purpose and learn how to recover. */
 export function lessonFor(kind: GateKind, seed: number, d: number, skills: Ability[], slips: number, out: Memory[]): boolean {
   const { sim, last } = gateSim(kind, seed, d, skills);
+  sim.care = 12;
   const root = sim.save();
   const way = solve(sim, last);
   sim.load(root);

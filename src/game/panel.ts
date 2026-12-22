@@ -18,6 +18,8 @@ export interface Page {
   body?: HTMLElement;
   back?: () => void;
   wide?: boolean;
+  /** Lets the picture behind show through. */
+  clear?: boolean;
 }
 
 /** One quiet page for every menu: a title, a few lines of text to choose from, the world dimmed behind. */
@@ -59,6 +61,7 @@ export class Panel {
     const b = this.body;
     b.replaceChildren();
     b.classList.toggle('wide', !!p.wide);
+    this.el.classList.toggle('clear', !!p.clear);
     const h = document.createElement('h2');
     h.textContent = p.title;
     b.append(h);
@@ -79,7 +82,8 @@ export class Panel {
     b.style.animation = 'none';
     void b.offsetWidth;
     b.style.animation = '';
-    b.querySelector<HTMLElement>('.main,button:not(:disabled),input')?.focus({ preventScroll: true });
+    // A name field must not pull up the phone's keyboard by itself.
+    b.querySelector<HTMLElement>(b.querySelector('input[type=text]') ? '.main' : '.main,button:not(:disabled),input')?.focus({ preventScroll: true });
   }
   private item(i: Item): HTMLElement {
     if (i.range || i.flip) {
@@ -136,7 +140,10 @@ export class Panel {
     this.el.hidden = true;
     this.input.muted = false;
     this.input.clear();
-    (this.last as HTMLElement | null)?.focus?.();
+    // The buttons over the journey must not keep the focus, or Space would press them instead of jumping.
+    const last = this.last as HTMLElement | null;
+    if (last?.closest?.('#hud')) (document.activeElement as HTMLElement | null)?.blur?.();
+    else last?.focus?.({ preventScroll: true });
     this.onToggle(false);
   }
 }

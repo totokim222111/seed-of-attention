@@ -23,9 +23,10 @@ export interface Book {
 export class School {
   readonly lessons = new Map<string, Lesson[]>();
   readonly gates = new Map<string, number>();
-  private seed = 1;
-  private rng = new Rng(17);
-  constructor(readonly net: Net) {}
+  private rng: Rng;
+  constructor(readonly net: Net, private seed = 1) {
+    this.rng = new Rng(16 + seed);
+  }
 
   /** The player did something well. Remember how it felt and what was done. */
   show(obs: Float32Array, act: number, kind: GateKind) {

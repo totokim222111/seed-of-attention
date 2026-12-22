@@ -4,7 +4,7 @@ import { encode, imagine, Net, policy, sense, SENSE, Z } from '../ai/net';
 import { isJump, N_ACT, readAction, HOLD } from '../ai/actions';
 import { observe } from '../ai/obs';
 import { BOSS_NAME, bossArena } from '../core/arena';
-import { GATE_KINDS, GATE_NAME, makeCourse, type Course, type GateKind } from '../core/course';
+import { GATE_KINDS, GATE_NAME, makeCourse, passed, type Course, type GateKind } from '../core/course';
 import type { Ability } from '../core/level';
 import { newActor, noInput, Sim, type Inp, type Snap } from '../core/sim';
 import { Runner, veil, wait, type Ctx, type Scene } from './loop';
@@ -42,6 +42,9 @@ export class Exam implements Scene {
   private held = false;
   private shown: { obs: Float32Array; act: number }[] = [];
   private fast = false;
+  private gone = false;
+  /** How often the player fell while showing this gate. */
+  private lead = 0;
   private finish!: (ok: boolean) => void;
   readonly over: Promise<boolean>;
 
@@ -51,6 +54,7 @@ export class Exam implements Scene {
   async begin() {
     const { c } = this;
     await c.art.biome('spire');
+    if (this.gone) return;
     this.course = makeCourse(410 + (Date.now() % 9000), GATE_KINDS, (i) => 0.32 + i * 0.075, 'spire', ALL);
     const L = this.course.level;
     this.sim = new Sim(L, 7);
@@ -75,6 +79,7 @@ export class Exam implements Scene {
     this.box.className = 'exam';
     this.header();
     await veil(false, 700);
+    if (this.gone) return;
     c.hud.region('손을 놓는 시험', '이제 고양이 혼자 달립니다', true);
     this.t = 0;
   }
@@ -98,8 +103,11 @@ export class Exam implements Scene {
   }
   private down(count = true) {
     if (this.mode === 'down') return;
+    this.lead = this.mode === 'teach' ? this.lead + 1 : 0;
     this.mode = 'down';
     this.t = 0;
+    // Only what the cat does alone counts.
+    if (this.lead) return;
     this.fails++;
     this.tried++;
     if (count) this.falls++;
@@ -129,7 +137,8 @@ export class Exam implements Scene {
     const slow = this.run.run(dt, () => this.step());
     if (this.mode === 'wait' && this.t > 3) this.mode = 'run';
     if (this.mode === 'down' && this.t > 1.1) {
-      if (this.fails >= 2) this.offer();
+      if (this.lead && this.lead < 3) this.show();
+      else if (this.lead || this.fails >= 2) this.offer();
       else {
         this.again();
         this.mode = 'run';
@@ -137,7 +146,7 @@ export class Exam implements Scene {
     }
     const g = this.course.gates[this.gate];
     if ((this.mode === 'run' || this.mode === 'teach') && !a.dead) {
-      if (sim.way >= g.way1 && a.ground && Math.hypot(g.goal[0] - a.x, g.goal[1] - a.y) < 100) this.through();
+      if (passed(g, sim.way, a)) this.through();
       else if (this.mode === 'run' && this.cat.still > 6) {
         a.dead = true;
         this.down();
@@ -149,6 +158,8 @@ export class Exam implements Scene {
     c.feel.motion(sim, dt * slow);
     this.lines.frame(this.cat, dt, this.mode === 'run');
     c.hud.life(a.hp, a.maxHp, a.breath);
+    // The touch buttons come back while the player is showing the way.
+    c.hud.root.classList.toggle('watch', this.mode !== 'teach');
     c.hud.frame(dt, sim);
     if (this.mode === 'run') c.hud.ask(this.fast ? '천천히 보기' : '빨리 보기', c.stage.cam.w - 92, c.stage.cam.h - 22);
     else if (this.mode !== 'choice') c.hud.ask(null);
@@ -193,6 +204,7 @@ export class Exam implements Scene {
   private async pass() {
     this.box.hidden = true;
     this.save.passed = true;
+    this.save.falls = this.falls;
     writeSave(this.save);
     this.c.hud.region('혼자서 해냈다', this.skipped ? `일곱 관문 가운데 ${7 - this.skipped}곳을 건넜다` : this.falls ? `${this.falls}번 넘어지고, ${this.falls}번 다시 일어났다` : '한 번도 넘어지지 않았다', true);
     this.mode = 'wait';
@@ -206,12 +218,20 @@ export class Exam implements Scene {
     this.c.panel.show({
       title: '고양이가 멈칫합니다', text: `${josa(name, '이', '가')} 아직 어려운가 봐요. 한 번 더 보여 주면 바로 떠올릴 수 있어요.`,
       items: [
-        { label: '직접 보여 주기', main: true, note: '이 관문을 네가 건너면 고양이가 다시 배웁니다', run: () => { this.c.panel.close(); this.again(true); this.shown = []; this.win = []; this.mode = 'teach'; this.c.hud.whisper('끝까지 건너가 보자.'); } },
+        { label: '직접 보여 주기', main: true, note: '이 관문을 네가 건너면 고양이가 다시 배웁니다', run: () => { this.c.panel.close(); this.lead = 0; this.show(); this.c.hud.whisper('끝까지 건너가 보자.'); } },
         ...(this.tried >= 4 ? [{ label: '이 관문은 돌아가기', note: '건너지 못한 관문으로 남습니다', run: () => { this.c.panel.close(); this.around(); } }] : []),
         { label: '믿고 지켜보기', run: () => { this.c.panel.close(); this.fails = 0; this.again(); this.mode = 'run'; } },
       ],
       back: () => { this.c.panel.close(); this.fails = 0; this.again(); this.mode = 'run'; },
     });
+  }
+  private show() {
+    this.again(true);
+    this.shown = [];
+    this.win = [];
+    this.obs = null;
+    this.held = false;
+    this.mode = 'teach';
   }
   private around() {
     const { sim } = this;
@@ -226,13 +246,15 @@ export class Exam implements Scene {
   private async taught() {
     this.mode = 'think';
     const k = this.kind;
-    this.save.taught[k] += 6;
+    this.save.taught[k]++;
+    this.save.shown += this.shown.length;
     writeSave(this.save);
     for (const s of this.shown) this.dreamer.show(s.obs, s.act, k);
     this.dreamer.want({ [k]: (this.dreamer.ways[k] ?? 0) + 6 }, {});
     const tell = this.box.querySelector('small')!;
     tell.textContent = '방금 본 것을 되새기는 중';
     const n = await this.dreamer.dream(k, 8, () => {}, 6);
+    if (this.gone) return;
     this.header();
     this.box.querySelector('small')!.textContent = `처음 보는 길 ${n.n}곳 중 ${n.before}곳에서 ${n.after}곳으로`;
     this.fails = 0;
@@ -243,6 +265,7 @@ export class Exam implements Scene {
     if (this.mode === 'run') this.fast = !this.fast;
   }
   leave() {
+    this.gone = true;
     this.mode = 'done';
     this.lines?.destroy();
     this.box.hidden = true;
@@ -294,6 +317,7 @@ export class LastHall implements Scene {
   private state: 'intro' | 'fight' | 'lost' | 'won' = 'intro';
   private tries = 0;
   private open = false;
+  private gone = false;
   private finish!: () => void;
   readonly over: Promise<void>;
   constructor(readonly c: Ctx, readonly dreamer: Dreamer, readonly save: SaveData) {
@@ -302,6 +326,7 @@ export class LastHall implements Scene {
   async begin() {
     const { c } = this;
     await c.art.biome('spire', 'oracle');
+    if (this.gone) return;
     const L = bossArena('oracle');
     const sim = (this.sim = new Sim(L, (Date.now() & 0xffff) + 3));
     for (const k of ALL) sim.skills[k] = true;
@@ -322,6 +347,7 @@ export class LastHall implements Scene {
     this.rise = [0, 0];
     c.snd.play('boss', 0.6);
     await veil(false, 700);
+    if (this.gone) return;
     c.hud.region(BOSS_NAME.oracle, this.tries ? '' : '빛이 고양이 곁에 섰다', true);
     if (this.tries) c.hud.whisper(BOSS_LINE.oracle[(this.tries - 1) % 2], 6);
     else c.hud.whisper('이번에는 둘이 함께 싸운다. 금빛이 너다.', 5);
@@ -379,7 +405,7 @@ export class LastHall implements Scene {
       this.state = 'intro';
       this.t = -9;
       this.tries++;
-      void veil(true, 420).then(() => this.begin());
+      void veil(true, 420).then(() => (this.gone ? undefined : this.begin()));
     }
     if (this.state === 'won' && this.t > 5) {
       this.state = 'intro';
@@ -398,6 +424,7 @@ export class LastHall implements Scene {
     c.hud.frame(dt, sim);
   }
   leave() {
+    this.gone = true;
     this.c.hud.bossBar(null);
     this.c.hud.show(false);
     this.c.input.aimFrom = null;

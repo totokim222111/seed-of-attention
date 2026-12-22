@@ -19,24 +19,44 @@ export class Dreamer {
   private jobs = new Map<number, { ok: (n: Night) => void; on: (p: Phase) => void }>();
   private id = 0;
   private waking: Promise<void> | null = null;
+  private newborn = false;
+  private birth = 0;
+  /** Shown before the sleeping part was ready. */
+  private early: Ask[] = [];
 
   /** `fresh` starts a newborn cat; otherwise yesterday's memories come back. */
   wake(fresh = false): Promise<void> {
-    if (fresh) this.waking = null;
-    return (this.waking ??= this.boot(fresh));
+    if (fresh) {
+      this.waking = null;
+      this.newborn = true;
+      // Whatever the previous cat is still dreaming no longer has a listener.
+      this.jobs.clear();
+      this.early = [];
+    }
+    // A failed download must not be remembered, or no later try could succeed.
+    const boot = (this.waking ??= this.boot().catch((e) => {
+      if (this.waking === boot) this.waking = null;
+      throw e;
+    }));
+    return boot;
   }
-  private async boot(fresh: boolean) {
+  private async boot() {
+    const fresh = this.newborn,
+      birth = ++this.birth;
+    if (fresh) await putMind(null);
     const weights = await birthMind();
     this.net = new Net(weights);
     const book = fresh ? null : await getMind<Book>();
-    if (fresh) await putMind(null);
+    if (birth !== this.birth) return;
     if (!this.w) {
       this.w = new Worker(new URL('./dream.worker.ts', import.meta.url), { type: 'module' });
       this.w.onmessage = (e: MessageEvent<Say>) => this.hear(e.data);
     }
     this.ways = {};
     if (book) headOf(this.net).set(book.head);
-    this.send({ t: 'wake', weights, book });
+    this.newborn = false;
+    this.send({ t: 'wake', weights, book, fresh });
+    for (const m of this.early.splice(0)) this.send(m);
   }
   private send(m: Ask) {
     this.w?.postMessage(m);
@@ -45,20 +65,24 @@ export class Dreamer {
     if (m.t === 'ways') this.ways = m.gates;
     else if (m.t === 'phase') this.jobs.get(m.id)?.on(m);
     else {
-      headOf(this.net!).set(m.head);
-      void putMind(m.book);
-      this.jobs.get(m.id)?.ok(m);
+      const job = this.jobs.get(m.id);
+      if (!job) return;
       this.jobs.delete(m.id);
+      headOf(this.net!).set(m.head);
+      job.ok(m);
     }
   }
   show(obs: Float32Array, act: number, kind: GateKind) {
-    this.send({ t: 'show', obs, act, kind });
+    const m: Ask = { t: 'show', obs, act, kind };
+    if (this.w && !this.newborn) this.send(m);
+    else if (this.early.length < 900) this.early.push(m);
   }
   want(gates: Partial<Record<GateKind, number>>, bosses: Partial<Record<BossKind, number>>) {
     this.send({ t: 'want', gates, bosses });
   }
-  rest(on: boolean) {
-    this.send({ t: 'rest', on });
+  /** Called when the player may be leaving, so that nothing shown today is lost. */
+  keep() {
+    if (!this.newborn) this.send({ t: 'keep' });
   }
   dream(kind: GateKind, tries: number, on: (p: Phase) => void, trust = 1): Promise<Night> {
     const id = ++this.id;
@@ -77,4 +101,4 @@ export class Dreamer {
   }
 }
 /** The more often something was shown, the more ways the dream looks for. */
-export const waysFor = (taught: number) => (taught <= 0 ? 0 : Math.min(18, 3 + Math.floor(taught / 3)));
+export const waysFor = (taught: number) => (taught <= 0 ? 0 : Math.min(18, 1 + Math.floor(taught / 2)));

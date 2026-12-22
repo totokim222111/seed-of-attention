@@ -48,15 +48,19 @@ export class Journey implements Scene {
   private deadT = -1;
   private bossT = 0;
   private dirty = 0;
+  /** Rises with every arrival and departure. Work that began in an earlier visit stops when it wakes up. */
+  private visit = 0;
 
   constructor(readonly c: Ctx, readonly save: SaveData, readonly hooks: JourneyHooks) {}
 
   async enter(id: string, at: string, title = true) {
     this.busy = true;
+    const visit = ++this.visit;
     const { c, save } = this;
     const region = regionById(id) ?? REGIONS[0];
     const L = region.make();
     await c.art.biome(L.biome, L.boss?.kind);
+    if (visit !== this.visit) return;
     const sim = (this.sim = new Sim(L, (Date.now() & 0xffff) + 1));
     sim.loose = true;
     sim.got = save.got.filter((g) => L.pickups.some((p) => p.id === g));
@@ -114,7 +118,7 @@ export class Journey implements Scene {
     c.input.clear();
     this.busy = false;
     await veil(false, 600);
-    if (title) c.hud.region(region.name, region.about);
+    if (title && visit === this.visit) c.hud.region(region.name, region.about);
   }
 
   update(dt: number) {
@@ -260,7 +264,10 @@ export class Journey implements Scene {
       if (this.deadT > 1.25) {
         this.deadT = -1;
         this.busy = true;
-        void veil(true, 420).then(() => this.enter(save.region, save.shrine, false));
+        const visit = this.visit;
+        void veil(true, 420).then(() => {
+          if (visit === this.visit) void this.enter(save.region, save.shrine, false);
+        });
       }
       c.hud.ask(null);
       return;
@@ -291,11 +298,14 @@ export class Journey implements Scene {
       c.hud.ask(null);
     }
     // -- doors to other places
-    for (const p of L.portals)
+    for (const p of L.portals) {
+      // The way onward opens only after the guardian. Its door stands close behind the arena.
+      if (p.at === 'start' && sim.boss && sim.boss.hp > 0) continue;
       if (a.x > p.x && a.x < p.x + p.w && a.y > p.y && a.y < p.y + p.h) {
         void this.travel(p.to, p.at, L.id);
         return;
       }
+    }
     // -- guardian
     const b = sim.boss;
     if (b && L.boss && !sim.bossOn && b.hp > 0 && a.x > L.boss.x0 + 150 && a.x < L.boss.x1 - 60 && a.y > L.boss.ceil) {
@@ -364,7 +374,9 @@ export class Journey implements Scene {
   async travel(to: string, at: string, from: string) {
     this.busy = true;
     const { save } = this;
+    let visit = this.visit;
     await veil(true, 420);
+    if (visit !== this.visit) return;
     if (to === 'exam') {
       save.shrine = 'spire-1';
       writeSave(save);
@@ -379,13 +391,16 @@ export class Journey implements Scene {
       writeSave(save);
       await this.hooks.sleep(from, to);
     }
+    visit = this.visit;
     await wait(60);
-    await this.enter(to, at);
+    if (visit === this.visit) await this.enter(to, at);
   }
   /** Fast travel between resting places. */
   async jumpTo(region: string, shrine: string) {
     this.busy = true;
+    const visit = this.visit;
     await veil(true, 420);
+    if (visit !== this.visit) return;
     this.save.shrine = shrine;
     await this.enter(region, shrine, region !== this.sim.L.id);
   }
@@ -394,6 +409,7 @@ export class Journey implements Scene {
     if (!this.busy && this.near && !this.c.input.muted) this.hooks.dream(this.near);
   }
   leave() {
+    this.visit++;
     this.busy = true;
     writeSave(this.save);
     this.c.hud.show(false);

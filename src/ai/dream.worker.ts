@@ -1,35 +1,34 @@
 /// <reference lib="webworker" />
 import type { GateKind } from '../core/course';
 import type { BossKind } from '../core/level';
+import { putMind } from '../game/save';
 import { headOf } from './learn';
 import { Net } from './net';
 import { School, type Book } from './school';
 
 /** The cat's sleep. It learns a little while the player walks, and settles everything in the dream. */
 export type Ask =
-  | { t: 'wake'; weights: Float32Array; book: Book | null }
+  | { t: 'wake'; weights: Float32Array; book: Book | null; fresh: boolean }
   | { t: 'show'; obs: Float32Array; act: number; kind: GateKind }
   | { t: 'want'; gates: Partial<Record<GateKind, number>>; bosses: Partial<Record<BossKind, number>> }
   | { t: 'dream'; id: number; kind: GateKind; tries: number; trust: number }
   | { t: 'head'; head: Float32Array }
-  | { t: 'forget' }
-  | { t: 'rest'; on: boolean };
+  /** Write everything the cat knows to this device. */
+  | { t: 'keep' };
 export type Say =
   | { t: 'phase'; id: number; phase: 'before' | 'search' | 'learn' | 'after'; at: number; of: number }
-  | { t: 'dreamt'; id: number; kind: GateKind; before: number; after: number; n: number; ways: number; kept: boolean; head: Float32Array; book: Book }
+  | { t: 'dreamt'; id: number; kind: GateKind; before: number; after: number; n: number; ways: number; kept: boolean; head: Float32Array }
   | { t: 'ways'; gates: Record<string, number> };
 
 const post = (m: Say, tr: Transferable[] = []) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m, tr);
 const nap = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
 let school: School | null = null;
-let birth: Float32Array | null = null;
 let want: Extract<Ask, { t: 'want' }> | null = null;
-let resting = false;
 let dreaming = false;
 let loop = false;
 
 function nextJob(): (() => unknown) | null {
-  if (!school || !want || resting || dreaming) return null;
+  if (!school || !want || dreaming) return null;
   const s = school;
   let best: string | null = null,
     gap = 0;
@@ -44,6 +43,12 @@ function nextJob(): (() => unknown) | null {
   for (const [k, n] of Object.entries(want.bosses)) if (s.count(k) < n) return () => s.spar(k as BossKind);
   return null;
 }
+/** Writes follow each other, so an old memory can never land on top of a newer one. */
+let disk: Promise<void> = Promise.resolve();
+const keep = (blank = false) => {
+  const book = blank || !school ? null : school.save();
+  disk = disk.then(() => putMind(book));
+};
 async function background() {
   if (loop) return;
   loop = true;
@@ -58,7 +63,8 @@ async function background() {
 }
 
 async function dream(q: Extract<Ask, { t: 'dream' }>) {
-  const s = school!;
+  const s = school;
+  if (!s) return;
   dreaming = true;
   const { id, kind, tries: n } = q;
   const tell = (phase: 'before' | 'search' | 'learn' | 'after', at: number, of: number) => post({ t: 'phase', id, phase, at, of });
@@ -70,16 +76,20 @@ async function dream(q: Extract<Ask, { t: 'dream' }>) {
       if (won) ok++;
       tell(phase, ++i, n);
       await nap(0);
+      // Another journey began while this cat slept. Its night belongs to nobody now.
+      if (s !== school) return 0;
     }
     return ok;
   };
   const before = await measure('before');
+  if (s !== school) return;
   const goal = want?.gates[kind] ?? 6;
   let miss = 0;
   while (s.count(kind) < goal && miss < 6) {
     if (!s.practise(kind)) miss++;
     tell('search', s.count(kind), goal);
     await nap(0);
+    if (s !== school) return;
   }
   let i = 0;
   const steps = 520;
@@ -87,16 +97,18 @@ async function dream(q: Extract<Ask, { t: 'dream' }>) {
     if (++i % 20 === 0) {
       tell('learn', i, steps);
       await nap(0);
+      if (s !== school) return;
     }
   let after = await measure('after');
+  if (s !== school) return;
   // A night that makes the cat worse is not kept.
   const kept = after >= before;
   if (!kept) {
     headOf(s.net).set(old);
     after = before;
   }
-  const book = s.save();
-  post({ t: 'dreamt', id, kind, before, after, n, ways: s.count(kind), kept, head: headOf(s.net).slice(), book });
+  post({ t: 'dreamt', id, kind, before, after, n, ways: s.count(kind), kept, head: headOf(s.net).slice() });
+  keep();
   dreaming = false;
   void background();
 }
@@ -105,14 +117,12 @@ self.onmessage = (e: MessageEvent<Ask>) => {
   const m = e.data;
   switch (m.t) {
     case 'wake':
-      birth = m.weights;
-      school = new School(new Net(birth));
-      if (m.book) school.load(m.book);
-      post({ t: 'ways', gates: Object.fromEntries(school.gates) });
-      break;
-    case 'forget':
-      if (birth) school = new School(new Net(birth));
+      school = new School(new Net(m.weights));
       want = null;
+      dreaming = false;
+      if (m.book) school.load(m.book);
+      if (m.fresh) keep(true);
+      post({ t: 'ways', gates: Object.fromEntries(school.gates) });
       break;
     case 'show':
       school?.show(m.obs, m.act, m.kind);
@@ -123,10 +133,10 @@ self.onmessage = (e: MessageEvent<Ask>) => {
       break;
     case 'head':
       if (school) headOf(school.net).set(m.head);
+      keep();
       break;
-    case 'rest':
-      resting = m.on;
-      if (!m.on) void background();
+    case 'keep':
+      if (school) keep();
       break;
     case 'dream':
       void dream(m);

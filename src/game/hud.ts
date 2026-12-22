@@ -143,8 +143,8 @@ export class Hud {
       p.hidden = true;
       return;
     }
-    const k = this.device === 'touch' ? '<kbd>↑</kbd>' : Hud.keys('use', this.device);
-    const html = `${k}<span>${text}</span>`;
+    // On a touch screen the words themselves are the button.
+    const html = `${this.device === 'touch' ? '' : Hud.keys('use', this.device)}<span>${text}</span>`;
     if (p.innerHTML !== html) p.innerHTML = html;
     p.hidden = false;
     p.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) translate(-50%,-100%)`;
@@ -245,16 +245,28 @@ export class Hud {
     g.drawImage(this.mapPic, 0, 0, this.mapPic.width * z, this.mapPic.height * z);
     this.marks(g, sim, k, 1.35);
   }
+  /** The whole region, cropped to the height that is really walked. */
   fullMap(c: HTMLCanvasElement, sim: Sim) {
-    const m = this.mapPic!;
-    const z = Math.min(c.width / m.width, c.height / m.height);
+    const m = this.mapPic!,
+      k = this.mapK,
+      ys = sim.L.path.map((p) => p[1]);
+    const top = Math.max(0, Math.min(...ys) - 420) * k,
+      low = Math.min(m.height, (Math.max(...ys) + 260) * k);
+    const z = Math.min(c.width / m.width, c.height / (low - top));
+    // A long low region gets a long low page.
+    c.height = Math.min(c.height, Math.ceil((low - top) * z) + 40);
+    c.style.aspectRatio = `${c.width} / ${c.height}`;
     const g = c.getContext('2d')!;
-    g.clearRect(0, 0, c.width, c.height);
-    g.translate((c.width - m.width * z) / 2, (c.height - m.height * z) / 2);
+    const x = (c.width - m.width * z) / 2,
+      y = (c.height - (low - top) * z) / 2;
+    g.save();
+    g.beginPath();
+    g.rect(x, y, m.width * z, (low - top) * z);
+    g.clip();
+    g.translate(x, y - top * z);
     g.drawImage(m, 0, 0, m.width * z, m.height * z);
-    this.marks(g, sim, this.mapK * z, 2);
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    return { x: (c.width - m.width * z) / 2, y: (c.height - m.height * z) / 2, k: this.mapK * z };
+    this.marks(g, sim, k * z, 2);
+    g.restore();
   }
 
   frame(dt: number, sim: Sim | null) {

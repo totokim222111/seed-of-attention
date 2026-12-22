@@ -9,7 +9,9 @@ import { Dream } from './dream';
 import { Exam, LastHall } from './exam';
 import { Hud } from './hud';
 import { Journey, petalsFor } from './journey';
-import { veil, type Ctx, type Scene } from './loop';
+import { Epilogue } from './epilogue';
+import { veil, wait, type Ctx, type Scene } from './loop';
+import type { MenuKey } from './input';
 import type { Item } from './panel';
 import { hasOldSave, loadSave, newSave, writeSave, writeSettings, type SaveData } from './save';
 import { ENDING, INTRO } from './story';
@@ -33,7 +35,9 @@ export class Shell {
   constructor(readonly c: Ctx, readonly land: { enter(): Promise<void>; leave(): void }) {
     c.input.onUse = () => this.scene?.use?.();
     c.input.onKey = (k) => this.key(k);
+    c.input.onMenu = (k) => this.pad(k);
     c.panel.onToggle = (on) => c.snd.tone(on ? 1300 : 18000, 0.1);
+    $('prompt').onclick = () => this.scene?.use?.();
     $('btn-pause').onclick = () => this.pause();
     $('btn-map').onclick = () => this.map();
     $('btn-new-game').onclick = () => this.askNew();
@@ -54,10 +58,11 @@ export class Shell {
   }
   update(dt: number) {
     if (!this.scene) return;
-    if (this.c.panel.open) dt = 0;
+    if (this.c.panel.open && !this.scene.alive) dt = 0;
     this.scene.update(dt);
   }
   hidden() {
+    if (this.save) this.dreamer.keep();
     if (this.scene && !this.c.panel.open) this.pause();
   }
   async start() {
@@ -87,18 +92,22 @@ export class Shell {
     note.classList.toggle('hidden', !!s || !hasOldSave());
     note.textContent = '숲이 새로 지어져 이전 여정은 이어지지 않아요.';
     this.view('home');
-    this.title.hidden = false;
+    this.title.hidden = this.title.inert = false;
+    if (this.away) clearTimeout(this.away);
     this.title.classList.remove('fading');
     this.c.snd.play('dream');
     (s ? go : fresh).focus({ preventScroll: true });
   }
   private hideTitle() {
+    // A second press while the page fades must not start a second journey.
+    this.title.inert = true;
     this.title.classList.add('fading');
     if (this.away) clearTimeout(this.away);
     this.away = setTimeout(() => (this.title.hidden = true), 420);
   }
   async toTitle() {
     this.c.panel.close();
+    if (this.journey || this.scene instanceof Exam) this.dreamer.keep();
     await veil(true);
     this.scene?.leave();
     this.scene = null;
@@ -173,11 +182,15 @@ export class Shell {
       demo: (obs, act, kind) => {
         s.shown++;
         this.dreamer.show(obs, act, kind);
-        if (s.shown % 40 === 0) this.want(s);
+        if (s.shown % 40 === 0) {
+          this.want(s);
+          this.dreamer.keep();
+        }
       },
     });
     this.scene = j;
     if (!fresh) await new Promise((r) => setTimeout(r, 320));
+    if (this.scene !== j) return;
     await j.enter(s.region, s.shrine);
   }
   // ------------------------------------------------------------------ dreams
@@ -218,6 +231,7 @@ export class Shell {
     d.leave();
   }
   private note(s: SaveData, n: Night) {
+    if (s !== this.save) return;
     s.dreams = s.dreams.filter((d) => d.kind !== n.kind);
     s.dreams.push({ kind: n.kind, before: n.before, after: n.after, n: n.n });
     writeSave(s);
@@ -228,39 +242,49 @@ export class Shell {
     try {
       await this.dreamer.wake();
     } catch {
-      this.c.panel.show({ title: '고양이가 깨어나지 못했어요', text: '학습 자료를 내려받지 못했습니다. 연결을 확인하고 다시 들어와 주세요.', items: [{ label: '제목으로', main: true, run: () => void this.toTitle() }] });
+      this.c.panel.show({ title: '고양이가 깨어나지 못했어요', text: '학습 자료를 내려받지 못했습니다. 연결을 확인하고 다시 들어와 주세요.', items: [{ label: '제목으로', main: true, run: () => void this.toTitle() }], back: () => void this.toTitle() });
       return;
     }
-    const e = new Exam(this.c, this.dreamer, s);
-    this.scene = e;
-    await e.begin();
-    await e.over;
-    if (this.scene !== e) return;
-    await veil(true);
-    e.leave();
+    // Whoever has already let go once and only left during the last fight goes straight back to it.
+    if (!s.passed || s.finished) {
+      const e = new Exam(this.c, this.dreamer, s);
+      this.scene = e;
+      await e.begin();
+      await e.over;
+      if (this.scene !== e) return;
+      await veil(true);
+      if (this.scene !== e) return;
+      e.leave();
+      this.dreamer.keep();
+    }
     const h = new LastHall(this.c, this.dreamer, s);
     this.scene = h;
     await h.begin();
     await h.over;
     if (this.scene !== h) return;
     await veil(true, 900);
+    if (this.scene !== h) return;
     h.leave();
-    this.scene = null;
-    this.c.stage.clear();
     s.finished = true;
     writeSave(s);
-    await this.ending(s, e.falls);
+    await this.ending(s);
   }
-  private async ending(s: SaveData, falls: number) {
+  private async ending(s: SaveData) {
     const best = s.dreams.map((d) => d.after / d.n);
     const sum = GATE_KINDS.reduce((a, k) => a + s.taught[k], 0);
+    const last = new Epilogue(this.c, this.dreamer);
+    this.scene = last;
     this.c.snd.play('dream', 2);
-    await veil(false, 900);
+    await last.begin();
+    for (const t of ENDING.match(/[^.]+\./g)!) this.c.hud.whisper(t.trim(), 3.6);
+    await wait(8200);
+    if (this.scene !== last) return;
+    this.c.panel.close();
     this.c.panel.show({
-      title: '여정의 끝', text: ENDING,
+      title: '여정의 끝', clear: true,
       body: list([
         ['함께 걸은 시간', clock(s.time)], ['네가 보여 준 동작', `${sum.toLocaleString()}번`], ['꿈에서 찾은 길', `${Object.values(this.dreamer.ways).reduce((a, v) => a + v, 0)}개`],
-        ['처음 보는 길을 건널 확률', best.length ? `${Math.round((best.reduce((a, v) => a + v, 0) / best.length) * 100)}%` : '재지 않음'], ['혼자 넘어진 횟수', `${falls}번`],
+        ['처음 보는 길을 건널 확률', best.length ? `${Math.round((best.reduce((a, v) => a + v, 0) / best.length) * 100)}%` : '재지 않음'], ['혼자 넘어진 횟수', `${s.falls}번`],
       ]),
       items: [{ label: '제목으로', main: true, note: '이제 고양이의 도전에서 혼자 달릴 수 있어요', run: () => void this.toTitle() }, { label: '고양이 내보내기', note: '배운 것을 파일로 간직합니다', run: () => void this.send(s) }],
       back: () => void this.toTitle(),
@@ -275,11 +299,14 @@ export class Shell {
   }
   private async solo(board: string, again?: number) {
     const guest = this.guest;
+    if (this.title.inert) return;
+    this.title.inert = true;
     this.c.snd.unlock();
     void this.land.enter();
     try {
       await this.dreamer.wake();
     } catch {
+      this.title.inert = false;
       this.c.panel.show({ title: '고양이가 깨어나지 못했어요', text: '연결을 확인하고 다시 시도해 주세요.', items: [{ label: '돌아가기', main: true, run: () => this.c.panel.close() }] });
       return;
     }
@@ -295,14 +322,16 @@ export class Shell {
     const r = await run.over;
     if (this.scene !== run) return;
     if (!r) return void this.toTitle();
-    this.result(board, seed, r, info, guest ? null : this.dreamer.head);
+    // A daily run belongs to the day it started, even when it ends after midnight.
+    this.result(board, board === 'daily' ? daily.boardKey : board, seed, r, info, guest ? null : this.dreamer.head);
   }
-  private result(board: string, seed: number, r: RunResult, info: BrainInfo, head: Float32Array | null) {
+  private result(board: string, key: string, seed: number, r: RunResult, info: BrainInfo, head: Float32Array | null) {
     const { panel } = this.c;
     const score = computeRunScore(r.sectors, r.bosses, r.distance);
     const body = document.createElement('div');
     body.append(list([['점수', score.toLocaleString()], ['달린 거리', `${r.distance.toLocaleString()}m`], ['지나온 구간', `${r.sectors}`], ['이긴 수호자', `${r.bosses}`]]));
     const items: Item[] = [];
+    let sending = false;
     if (head) {
       const l = document.createElement('label');
       l.className = 'dial';
@@ -311,22 +340,26 @@ export class Shell {
       name.value = getSavedNickname();
       body.append(l);
       items.push({ label: '세계 순위에 올리기', main: true, note: '이름과 기록, 고양이가 배운 것이 함께 공개됩니다', run: () => void (async () => {
+        if (sending) return;
+        sending = true;
         const said = body.querySelector('p') ?? body.appendChild(document.createElement('p'));
         said.textContent = '올리는 중';
         const brain = await packBrain(head, { ...info, name: name.value.trim() });
-        const q = await submitLeaderboardRun({ board, nickname: name.value.trim() || '이름없는씨앗', sectors: r.sectors, distanceM: r.distance, bosses: r.bosses, elapsedSec: Math.max(1, Math.round(r.time)), seed, trainSteps: 0, playerTransitions: info.shown, avgPlanMs: Math.max(0.1, r.ms), checksum: '00000000', brainRawBytes: brain });
-        if (q.ok && q.online) void this.ranking(board, q.id);
-        else said.textContent = q.error ?? '지금은 연결할 수 없어 이 기기에만 남겼어요.';
+        const q = await submitLeaderboardRun({ board: key, nickname: name.value.trim() || '이름없는씨앗', sectors: r.sectors, distanceM: r.distance, bosses: r.bosses, elapsedSec: Math.max(1, Math.round(r.time)), seed, trainSteps: 0, playerTransitions: info.shown, avgPlanMs: Math.max(0.1, r.ms), checksum: '00000000', brainRawBytes: brain });
+        if (q.ok && q.online) return void this.ranking(key, q.id, q.rank);
+        sending = false;
+        said.textContent = q.error ?? '지금은 연결할 수 없어 이 기기에만 남겼어요.';
       })() });
     }
     items.push({ label: '다시 달리기', main: !head, run: () => { panel.close(); void this.toTitle().then(() => this.solo(board, seed)); } }, { label: '제목으로', run: () => void this.toTitle() });
-    panel.show({ title: r.where ? `${r.where}에서 멈췄습니다` : '달리기를 마쳤습니다', body, items, back: () => void this.toTitle() });
+    panel.show({ title: r.where ? `${r.where}에서 멈췄습니다` : '달리기를 마쳤습니다', body, items, back: () => {} });
   }
-  private async ranking(board: string, mine = '') {
+  private async ranking(board: string, mine = '', rank = 0) {
     const { panel } = this.c;
     const back = () => (this.scene ? void this.toTitle() : panel.close());
-    const other = board === 'daily' ? ENDLESS : 'daily';
-    const tabs: Item = { label: board === 'daily' ? '무한 도전 보기' : '오늘의 도전 보기', run: () => void this.ranking(other) };
+    const daily = board.startsWith('daily');
+    const other = daily ? ENDLESS : 'daily';
+    const tabs: Item = { label: daily ? '무한 도전 보기' : '오늘의 도전 보기', run: () => void this.ranking(other) };
     panel.show({ title: '세계 순위', text: '불러오는 중', items: [{ label: '돌아가기', main: true, run: back }], back });
     const q = await fetchLeaderboard(board, 30);
     if (!panel.open) return;
@@ -349,7 +382,8 @@ export class Shell {
       }
       box.append(e);
     });
-    panel.show({ title: board === 'daily' ? '오늘의 순위' : '세계 순위', text: !q.online ? '지금은 연결할 수 없어 이 기기의 기록만 보여요.' : q.runs.length ? '' : '아직 아무도 달리지 않았어요. 첫 기록을 남겨 보세요.', body: box, wide: true, items: [{ label: '돌아가기', main: true, run: back }, tabs], back });
+    const unseen = mine && !q.runs.some((r) => r.id === mine) ? (rank > 50 ? `이번 기록은 ${rank}위예요. 순위에는 50위까지만 남습니다.` : `이번 기록은 ${rank}위로 올랐어요. 여기에는 ${q.runs.length}위까지 보입니다.`) : '';
+    panel.show({ title: daily ? '오늘의 순위' : '세계 순위', text: !q.online ? '지금은 연결할 수 없어 이 기기의 기록만 보여요.' : unseen ? unseen : q.runs.length ? '' : '아직 아무도 달리지 않았어요. 첫 기록을 남겨 보세요.', body: box, wide: true, items: [{ label: '돌아가기', main: true, run: back }, tabs], back });
   }
   private async watch(id: string, name: string, board: string, seed: number, b: HTMLButtonElement) {
     b.disabled = true;
@@ -387,7 +421,7 @@ export class Shell {
         title: g.info.name || '불러온 고양이', text: `${g.info.shown.toLocaleString()}번 보고 배운 고양이입니다.`,
         items: [
           { label: '무한 도전에 내보내기', main: true, run: () => go(ENDLESS) },
-          { label: '내 고양이로 맞이하기', note: '지금 고양이의 습관을 이 고양이의 것으로 바꿉니다', run: () => void this.dreamer.wake().then(() => { this.dreamer.adopt(g.head); panel.close(); }) },
+          ...(this.save ? [{ label: '내 고양이로 맞이하기', note: '지금 여정의 고양이가 이 고양이의 습관을 이어받습니다', run: () => void this.welcome(g) }] : []),
           { label: '돌아가기', run: () => panel.close() },
         ],
       });
@@ -396,11 +430,46 @@ export class Shell {
     }
   }
 
+  private async welcome(g: { head: Float32Array; info: BrainInfo }) {
+    const s = this.save!;
+    await this.dreamer.wake();
+    this.dreamer.adopt(g.head);
+    // The old measurements belonged to the old habits.
+    s.dreams = [];
+    writeSave(s);
+    this.c.panel.close();
+  }
   private get journey(): Journey | null {
     return this.scene instanceof Journey ? this.scene : null;
   }
 
   // ------------------------------------------------------------------ menus
+  /** A pad has no focus of its own, so it borrows the keyboard's. */
+  private pad(k: MenuKey): boolean {
+    const { panel } = this.c;
+    const at = document.activeElement;
+    if (!$('intro-overlay').classList.contains('hidden')) {
+      if (k === 'ok' || k === 'back') window.dispatchEvent(new KeyboardEvent('keydown', { code: k === 'ok' ? 'Space' : 'Escape' }));
+      return true;
+    }
+    if (panel.open) {
+      if (k === 'up' || k === 'down') panel.walk(k === 'up' ? -1 : 1);
+      else if (k === 'back') panel.goBack();
+      else if (k === 'ok') (at as HTMLElement | null)?.click();
+      else if (at instanceof HTMLInputElement && at.type === 'range') {
+        at.value = String(Number(at.value) + (k === 'left' ? -5 : 5));
+        at.dispatchEvent(new Event('input'));
+      } else panel.walk(k === 'left' ? -1 : 1);
+      return true;
+    }
+    if (this.scene || this.title.hidden) return false;
+    const all = [...this.title.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')].filter((b) => b.offsetParent);
+    const i = all.indexOf(at as HTMLButtonElement);
+    if (k === 'back') this.view('home');
+    else if (k === 'ok') all[Math.max(0, i)]?.click();
+    else all[(i + (k === 'up' || k === 'left' ? -1 : 1) + all.length) % all.length]?.focus({ preventScroll: true });
+    return true;
+  }
   private key(k: string): boolean {
     const { panel } = this.c;
     if (panel.open) {
