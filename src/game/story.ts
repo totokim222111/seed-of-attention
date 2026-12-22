@@ -3,9 +3,9 @@ import type { Device } from './input';
 
 /** Every line the game speaks. The narrator is the light that leads the cat, so it talks to the player as "너". */
 export const INTRO = [
-  '숲이 잠든 밤, 연못에 빛 한 방울이 떨어졌다.',
-  '빛은 고양이의 모습을 얻었지만, 아직 뛰는 법조차 몰랐다.',
-  '네가 이끌면 고양이는 배운다. 언젠가 네 손 없이도 달릴 수 있도록.',
+  '숲이 잠든 밤, 빛 한 방울이 떨어졌다.',
+  '빛이 닿은 자리에서 작은 고양이가 눈을 떴다.',
+  '네가 그 빛이다. 네가 이끌면 고양이는 배운다.\n언젠가 네 손 없이도 달릴 수 있도록.',
 ];
 export const NOTES: Record<string, string> = {
   ram: '껍질벌레는 앞만 보고 달린다. 금 간 벽을 등지고 서서 달려들게 하자.',

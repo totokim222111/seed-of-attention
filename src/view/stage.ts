@@ -58,6 +58,21 @@ function contour(L: Level, test: (nx: number, ny: number) => boolean, step = 13)
   return out;
 }
 
+/** Darkness with a soft opening in the middle, where the light is. */
+function night(): Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d')!;
+  const r = g.createRadialGradient(256, 256, 0, 256, 256, 92);
+  r.addColorStop(0, '#010a1300');
+  r.addColorStop(0.35, '#010a1352');
+  r.addColorStop(0.7, '#010a13c4');
+  r.addColorStop(1, '#010a13ff');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 512, 512);
+  return Texture.from(c);
+}
+
 export interface Cam {
   x: number; y: number; z: number; w: number; h: number;
 }
@@ -82,6 +97,10 @@ export class Stage {
   readonly guide: Guide;
   readonly flora = new Flora();
   readonly drops = new Drops();
+  /** Dusk over the place, below the light. Used when only the light should be seen. */
+  private dusk = new Sprite();
+  shade = 0;
+  shadeTo = 0;
   /** How far the region has woken up: a wave of light that starts where its guardian fell. */
   private wake = { x: 0, y: 0, r: 0, on: false, k: 0 };
   cam: Cam = { x: 0, y: 0, z: 1, w: 1280, h: 720 };
@@ -110,7 +129,7 @@ export class Stage {
   private ripples = new Float32Array(16);
   private ripI = 0;
   private t = 0;
-  private look = 0;
+  private lookX = 0;
   private camVY = 0;
   private anchorY = 0;
   private lift = 92;
@@ -129,7 +148,10 @@ export class Stage {
   constructor(readonly app: Application, readonly art: Art) {
     this.creatures = new Creatures(this);
     this.guide = new Guide(this);
-    this.world.addChild(this.back, this.water, this.solid, this.flora.root, this.things, this.drops.root, this.life, this.guide.root, this.fx.mix, this.tide, this.fx.add, this.over);
+    this.dusk.texture = night();
+    this.dusk.anchor.set(0.5);
+    this.dusk.alpha = 0;
+    this.world.addChild(this.back, this.water, this.solid, this.flora.root, this.things, this.drops.root, this.life, this.dusk, this.guide.root, this.fx.mix, this.tide, this.fx.add, this.over);
     this.root.addChild(this.far, this.midLayer, this.shafts, this.world, this.front);
     app.stage.addChild(this.root);
   }
@@ -140,6 +162,7 @@ export class Stage {
     this.flora.clear();
     this.drops.clear();
     this.guide.hide();
+    this.shade = this.shadeTo = 0;
     this.wake = { x: 0, y: 0, r: 0, on: false, k: 0 };
     light.uniforms.uWake.set([0, 0, 0, 0]);
     light.uniforms.uFar.set([0, 0, 0, 0]);
@@ -525,7 +548,7 @@ export class Stage {
   }
   snap(a: { x: number; y: number }) {
     this.zoom = 1;
-    this.look = 0;
+    this.lookX = 0;
     this.anchorY = a.y;
     this.cam.z = this.cam.h / this.baseH;
     this.cam.x = a.x;
@@ -555,8 +578,8 @@ export class Stage {
     let wantH = this.baseH,
       tx = x,
       ty = y - 92;
-    this.look = damp(this.look, a.dead ? 0 : clamp(a.face * 62 + a.vx * 0.24, -170, 170), 2.1, dt);
-    tx += this.look;
+    this.lookX = damp(this.lookX, a.dead ? 0 : clamp(a.face * 62 + a.vx * 0.24, -170, 170), 2.1, dt);
+    tx += this.lookX;
     // Rooms breathe: the camera only climbs or sinks once the cat has really changed height.
     if (a.ground || a.wall !== 0 || a.draft || Math.abs(y - this.anchorY) > 120) this.anchorY = damp(this.anchorY, a.ground ? y : y - Math.sign(y - this.anchorY) * 60 * (a.wall || a.draft ? 0 : 1), a.ground ? 5.5 : 7, dt);
     // Over broad ground there is nothing to see below, so the frame gives that room to the sky instead.
@@ -585,6 +608,10 @@ export class Stage {
     void this.camVY;
   }
 
+  /** Puts the frame somewhere at once. */
+  look(x: number, y: number) {
+    this.snap({ x, y: y + 60 });
+  }
   /** Lets the frame ride along with something other than the cat. */
   carry(x: number, y: number, dt: number, rate = 9) {
     this.zoom = damp(this.zoom, 1, 2.6, dt);
@@ -593,7 +620,7 @@ export class Stage {
     this.cam.x = damp(this.cam.x, x, rate, dt);
     this.cam.y = damp(this.cam.y, y - this.lift, rate, dt);
     this.anchorY = y;
-    this.look = 0;
+    this.lookX = 0;
     this.clampCam();
   }
 
@@ -619,7 +646,7 @@ export class Stage {
     light.uniforms.uTime = t;
     if (lead) {
       const a0 = sim.actors[0];
-      light.uniforms.uL0.set([lead.x, lead.y - 8, a0.dashT > 0 ? 360 : 290, a0.dead ? 0 : 1 - this.hush * 0.5]);
+      light.uniforms.uL0.set([lead.x, lead.y - 8, a0.dashT > 0 ? 360 : 290, a0.dead ? 0 : (1 - this.hush * 0.5) * (1 - this.shade)]);
       const p = light.uniforms.uPush as Float32Array;
       p.set([lead.x, lead.y + 8, a0.vx, 74]);
     }
@@ -684,6 +711,13 @@ export class Stage {
     this.dawn = damp(this.dawn, w.on ? 1 : 0, w.r > 9e4 && this.dawn < 0.01 ? 60 : 0.8, dt);
     this.flora.frame(dt, t, { x: lead?.x ?? 0, y: lead?.y ?? 0, vx }, { x: cx, y: cy }, hw, hh);
     this.drops.frame(dt, t, { x: cx, y: cy }, hw, hh);
+    this.shade = damp(this.shade, this.shadeTo, 1.7, dt);
+    const d = this.dusk;
+    d.visible = this.shade > 0.004;
+    if (!d.visible) return;
+    d.alpha = this.shade;
+    d.position.set(clamp(this.guide.x, cx - hw, cx + hw), clamp(this.guide.y, cy - hh, cy + hh));
+    d.width = d.height = Math.max(hw, hh) * 4.4;
   }
   private dawn = 0;
   bashAt(sim: Sim, a: Actor): [number, number] {

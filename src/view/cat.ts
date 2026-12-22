@@ -37,6 +37,8 @@ export class CatRig {
   private spin = 0;
   private stretch = 0;
   private earV = 0;
+  /** Curled up and asleep until something wakes it. */
+  rest = 0;
   constructor(readonly look: CatLook = LOOK_CAT, readonly scale = 2) {
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.canvas.height = CAT_BOX * scale;
@@ -60,7 +62,7 @@ export class CatRig {
     this.lastY = a.y;
     const speed = Math.abs(a.vx);
     if (a.ground) this.gait += Math.abs(moved) / 96;
-    this.idle = a.ground && speed < 12 && a.atkT < 0 ? this.idle + dt : 0;
+    this.idle = a.ground && speed < 12 && a.atkT < 0 && !this.rest ? this.idle + dt : 0;
     // squash spring
     this.squashV += (-this.squash * 190 - this.squashV * 17) * dt;
     this.squash = clamp(this.squash + this.squashV * dt, -0.32, 0.3);
@@ -72,7 +74,7 @@ export class CatRig {
     else if (a.wall !== 0 && !a.ground) want = -1.16;
     else if (!a.ground) want = clamp(a.vy / 900, -0.72, 0.62) * (speed > 40 ? 1 : 0.55);
     this.lean = damp(this.lean, want, a.ground ? 22 : 13, dt);
-    this.crouch = damp(this.crouch, this.idle > 7 ? 1 : 0, 3.5, dt);
+    this.crouch = this.rest ? 1 : damp(this.crouch, this.idle > 7 ? 1 : 0, 3.5, dt);
     this.head = damp(this.head, a.atkT >= 0 ? 0.24 : a.ground && speed > 40 ? 0.1 : 0, 14, dt);
     this.earV = damp(this.earV, clamp(speed / 420 + Math.max(0, a.vy) / 1500, 0, 1), 9, dt);
     if (a.bashT >= 0) this.spin += dt * 13;

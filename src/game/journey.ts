@@ -8,6 +8,7 @@ import { REGIONS, regionById } from '../data/regions';
 import { newActor, noInput, Sim, type Ev, type Inp } from '../core/sim';
 import { PATTERN_NAME } from '../core/boss';
 import { Lead } from './lead';
+import { Opening } from './opening';
 import { Runner, veil, wait, type Ctx, type Scene } from './loop';
 import { writeSave, type SaveData } from './save';
 import type { Song } from './sound';
@@ -54,6 +55,7 @@ export class Journey implements Scene {
   private dirty = 0;
   /** Rises with every arrival and departure. Work that began in an earlier visit stops when it wakes up. */
   private visit = 0;
+  private opening: Opening | null = null;
 
   constructor(readonly c: Ctx, readonly save: SaveData, readonly hooks: JourneyHooks) {
     this.watch = new Watch(save.hand);
@@ -65,7 +67,7 @@ export class Journey implements Scene {
     this.lead.say(sec ?? Math.max(3, text.length * 0.11));
   }
 
-  async enter(id: string, at: string, title = true) {
+  async enter(id: string, at: string, title = true, first = false) {
     this.busy = true;
     const visit = ++this.visit;
     const { c, save } = this;
@@ -92,9 +94,30 @@ export class Journey implements Scene {
     c.snd.play(SONGS[id] ?? 'pond');
     c.snd.tone(18000);
     c.input.clear();
+    this.opening = first ? new Opening(c, sim) : null;
+    if (first) c.hud.show(false);
     this.busy = false;
-    await veil(false, 600);
-    if (title && visit === this.visit) c.hud.region(region.name, region.about);
+    await veil(false, first ? 1200 : 600);
+    if (title && !first && visit === this.visit) c.hud.region(region.name, region.about);
+  }
+  /** The cat is awake and the hand on the keys is the light's. */
+  private takeOver() {
+    const { c } = this;
+    const visit = this.visit;
+    this.opening = null;
+    c.hud.show(true);
+    this.lead.say(5.4);
+    void wait(6200).then(() => {
+      if (visit !== this.visit) return;
+      c.hud.tale(null);
+      const r = regionById(this.sim.L.id)!;
+      c.hud.region(r.name, r.about);
+    });
+  }
+  skip(all = false) {
+    if (!this.opening) return false;
+    this.opening.skip(all);
+    return true;
   }
 
   /** A body at a place of rest, with everything the journey has already changed. */
@@ -147,6 +170,12 @@ export class Journey implements Scene {
     }
     if (this.home) {
       this.goHome(dt);
+      return;
+    }
+    if (this.opening) {
+      if (dt > 0) this.run.run(dt, () => sim.step([noInput()]));
+      if (dt > 0 && this.opening.update(dt)) this.takeOver();
+      c.stage.frame(sim, dt, 1, this.run.posed);
       return;
     }
     const a = sim.actors[0];
@@ -507,6 +536,8 @@ export class Journey implements Scene {
     this.c.hud.hushWhisper();
     this.c.stage.focus = null;
     this.c.stage.guide.hide();
+    this.opening = null;
+    this.c.hud.tale(null, null);
   }
   get level(): Level {
     return this.sim.L;

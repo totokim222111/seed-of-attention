@@ -84,6 +84,30 @@ export class Hud {
     if (this.whisperQ.some((q) => q[0] === text) || (this.whisperT > 0 && this.whisperEl.textContent === text)) return;
     this.whisperQ.push([text, sec || 2.2 + text.length * 0.075]);
   }
+  /** The few lines of the story itself. They stand larger than anything the light says on the way. */
+  tale(text: string | null, skip?: (() => void) | null) {
+    const e = $('tale'),
+      p = e.querySelector('p')!,
+      b = e.querySelector('button')!;
+    if (skip !== undefined) {
+      b.hidden = !skip;
+      e.onclick = skip;
+      e.classList.toggle('held', !!skip);
+    }
+    clearTimeout(this.taleT);
+    e.classList.toggle('off', text === null);
+    if (text === null) {
+      this.taleT = window.setTimeout(() => (e.hidden = true), 700);
+      return;
+    }
+    e.hidden = false;
+    p.classList.remove('on');
+    p.textContent = text;
+    if (!text) return;
+    void p.offsetWidth;
+    p.classList.add('on');
+  }
+  private taleT = 0;
   hushWhisper() {
     this.whisperQ = [];
     this.whisperT = Math.min(this.whisperT, 0.01);

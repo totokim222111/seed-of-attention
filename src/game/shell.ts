@@ -15,7 +15,7 @@ import { veil, wait, type Ctx, type Scene } from './loop';
 import type { MenuKey } from './input';
 import type { Item } from './panel';
 import { hasOldSave, loadSave, newSave, writeSave, writeSettings, type Report, type SaveData } from './save';
-import { ENDING, INTRO } from './story';
+import { ENDING } from './story';
 
 const ENDLESS = 'endless-v17';
 const SKILL: Partial<Record<GateKind, Ability>> = { double: 'double', wall: 'wall', bash: 'bash', dash: 'dash' };
@@ -130,41 +130,7 @@ export class Shell {
     const s = newSave();
     writeSave(s);
     void this.dreamer.wake(true).catch(() => {});
-    await this.intro();
     await this.go(s, true);
-  }
-  private intro(): Promise<void> {
-    const box = $('intro-overlay'),
-      line = $('intro-line');
-    const slides = [1, 2, 3].map((i) => $('intro-slide-' + i));
-    box.classList.remove('hidden', 'fading');
-    this.hideTitle();
-    let i = -1;
-    return new Promise((ok) => {
-      let timer = 0;
-      const next = (skip = false) => {
-        clearTimeout(timer);
-        if (skip || ++i >= INTRO.length) {
-          window.removeEventListener('keydown', key, true);
-          box.classList.add('fading');
-          setTimeout(() => box.classList.add('hidden'), 700);
-          ok();
-          return;
-        }
-        slides.forEach((s, k) => s.classList.toggle('active', k === i));
-        line.textContent = INTRO[i];
-        timer = window.setTimeout(next, 6200);
-      };
-      const key = (e: KeyboardEvent) => {
-        if (e.repeat) return;
-        e.stopPropagation();
-        e.preventDefault();
-        next(e.code === 'Escape');
-      };
-      window.addEventListener('keydown', key, true);
-      box.onpointerdown = () => next();
-      next();
-    });
   }
 
   // ------------------------------------------------------------------ journey
@@ -173,7 +139,7 @@ export class Shell {
     this.c.snd.unlock();
     void this.land.enter();
     this.hideTitle();
-    $('veil').style.transitionDuration = fresh ? '0ms' : '300ms';
+    $('veil').style.transitionDuration = '300ms';
     $('veil').classList.add('on');
     const j: Journey = new Journey(this.c, s, {
       sleep: (from) => this.sleep(j, LEARNT[from] ?? 'hop'),
@@ -190,9 +156,9 @@ export class Shell {
       },
     });
     this.scene = j;
-    if (!fresh) await new Promise((r) => setTimeout(r, 320));
+    await wait(320);
     if (this.scene !== j) return;
-    await j.enter(s.region, s.shrine);
+    await j.enter(s.region, s.shrine, true, fresh);
   }
   // ------------------------------------------------------------------ dreams
   /** Tell the sleeping part what to look for: only what the player has shown. */
@@ -481,10 +447,6 @@ export class Shell {
   private pad(k: MenuKey): boolean {
     const { panel } = this.c;
     const at = document.activeElement;
-    if (!$('intro-overlay').classList.contains('hidden')) {
-      if (k === 'ok' || k === 'back') window.dispatchEvent(new KeyboardEvent('keydown', { code: k === 'ok' ? 'Space' : 'Escape' }));
-      return true;
-    }
     if (panel.open) {
       if (k === 'up' || k === 'down') panel.walk(k === 'up' ? -1 : 1);
       else if (k === 'back') panel.goBack();
@@ -495,7 +457,8 @@ export class Shell {
       } else panel.walk(k === 'left' ? -1 : 1);
       return true;
     }
-    if (this.scene || this.title.hidden) return false;
+    if (this.scene) return this.scene.skip?.(k !== 'ok' && k !== 'back') ?? false;
+    if (this.title.hidden) return false;
     const all = [...this.title.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')].filter((b) => b.offsetParent);
     const i = all.indexOf(at as HTMLButtonElement);
     if (k === 'back') this.view('home');
@@ -516,6 +479,9 @@ export class Shell {
       if (k === 'Escape') this.view('home');
       return false;
     }
+    // A press during something that is only watched goes on to its next moment. A step goes straight into the play.
+    if (['Space', 'Enter', 'Escape', 'KeyE', 'KeyZ', 'KeyJ', 'KeyX'].includes(k) && this.scene.skip?.()) return true;
+    if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(k)) this.scene.skip?.(true);
     if (k === 'Escape' || k === 'KeyP') this.pause();
     else if (k === 'KeyM') this.map();
     else return false;
