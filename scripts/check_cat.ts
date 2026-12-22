@@ -9,14 +9,15 @@ import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { promisify } from 'node:util';
 import { f16 } from '../src/ai/brain';
-import { runAction } from '../src/ai/actions';
+import { actInput, HOLD } from '../src/ai/actions';
 import { waysFor } from '../src/ai/dreamer';
 import { Mind } from '../src/ai/mind';
 import { Net } from '../src/ai/net';
 import { attempt, School } from '../src/ai/school';
 import { GATE_KINDS, makeCourse, passed, type GateKind } from '../src/core/course';
 import type { Ability } from '../src/core/level';
-import { newActor, Sim } from '../src/core/sim';
+import { Rng } from '../src/core/math';
+import { newActor, noInput, Sim } from '../src/core/sim';
 
 const N = Number(process.argv[2] ?? 24);
 const ALL: Ability[] = ['double', 'wall', 'bash', 'dash'];
@@ -36,22 +37,45 @@ function raise(taught: number, rep: number): Net {
   }
   return net;
 }
-/** Seconds and falls for one exam road. A gate given up after 20 falls counts as not passed. */
+/**
+ * One exam road by the rules of src/game/exam.ts, with nobody helping. The mist puts the cat back on firm ground, the third time
+ * (or six seconds without a step forward) starts the gate over. A gate started over twelve times counts as not passed.
+ */
 function exam(net: Net, seed: number) {
   const c = makeCourse(seed, GATE_KINDS, (i) => 0.32 + i * 0.075, 'spire', ALL);
   const sim = new Sim(c.level, 7);
+  sim.fx = true;
+  const rng = new Rng(seed);
   for (const k of ALL) sim.skills[k] = true;
   sim.actors = [newActor(c.level.spawn[0], c.level.spawn[1], 5)];
   let ticks = 0,
     falls = 0,
     done = 0;
+  const inp = noInput();
   for (const g of c.gates) {
+    const root = sim.save();
     let ok = false;
-    for (let f = 0; f < 20 && !ok; f++) {
+    for (let tried = 0; tried < 12 && !ok; tried++) {
+      if (tried) {
+        sim.load(root);
+        Object.assign(sim.actors[0], newActor(g.start[0] + (rng.next() - 0.5) * 50, g.start[1], 5));
+        sim.way = g.way0;
+      }
       const m = new Mind(net);
-      m.daring = Math.min(0.5, f * 0.12);
-      for (let t = 0, still = 0, way = sim.way; t < 400 && still < 60; t++, ticks++) {
-        runAction(sim, m.think(sim, 0).act, m.held);
+      m.daring = Math.min(0.5, tried * 0.12);
+      let slips = 0;
+      for (let still = 0, way = sim.way; still < 60 && slips < 3; ticks++) {
+        const held = m.held,
+          act = m.think(sim, 0).act;
+        for (let t = 0; t < HOLD; t++) {
+          sim.events.length = 0;
+          sim.step([actInput(act, t, held, inp)]);
+          if (sim.events.some((e) => e.t === 'fallen')) {
+            falls++;
+            slips++;
+            m.daring = Math.min(0.5, (tried + slips) * 0.12);
+          }
+        }
         const a = sim.actors[0];
         if (a.dead) break;
         if (passed(g, sim.way, a)) {
@@ -63,14 +87,12 @@ function exam(net: Net, seed: number) {
           still = 0;
         } else still++;
       }
-      if (ok) break;
-      falls++;
-      sim.actors[0] = newActor(g.start[0], g.start[1], 5);
-      sim.way = g.way0;
+      if (!ok && slips < 3) falls++;
     }
     if (ok) done++;
     else {
-      sim.actors[0] = newActor(g.goal[0], g.goal[1] - 10, 5);
+      sim.load(root);
+      Object.assign(sim.actors[0], newActor(g.goal[0], g.goal[1] - 6, 5));
       sim.way = g.way1;
     }
     sim.actors[0].hp = 5;

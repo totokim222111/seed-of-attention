@@ -116,7 +116,7 @@ kbd {
 .panel { position: fixed; inset: 0; z-index: 30; display: grid; align-items: center; justify-items: start; overflow: hidden; background: linear-gradient(90deg, #020d15f2, #020d15d9 38%, #020d1566 74%, #020d1540); animation: fade 0.2s ease; }
 @keyframes fade { from { opacity: 0; } }
 .panel.clear { background: linear-gradient(90deg, #020d15e6, #020d15b3 34%, #020d1500 66%); }
-.panel-body { width: min(520px, 92vw); max-height: 100dvh; overflow: auto; overscroll-behavior: contain; padding: max(28px, 6dvh) 24px max(28px, 6dvh) max(8vw, var(--safe-l)); animation: slide 0.32s cubic-bezier(0.2, 0.8, 0.3, 1); touch-action: pan-y; scrollbar-width: thin; scrollbar-color: #6fb5ae66 transparent; }
+.panel-body { width: min(520px, 92vw); max-height: 100dvh; overflow: auto; overscroll-behavior: contain; padding: max(28px, 6dvh) 24px max(28px, 6dvh) max(8vw, var(--safe-l)); animation: slide 0.32s cubic-bezier(0.2, 0.8, 0.3, 1); touch-action: pan-y pinch-zoom; scrollbar-width: thin; scrollbar-color: #6fb5ae66 transparent; }
 .panel-body.wide { width: min(1080px, 100vw); padding-right: max(4vw, var(--safe-r)); }
 @keyframes slide { from { translate: -14px 0; opacity: 0; } }
 .panel h2 { font: 640 clamp(27px, 3.5vw, 46px) / 1.25 var(--font-tale); color: #f5fffd; text-shadow: 0 0 22px #7df5e666; margin-bottom: 0.4em; }
@@ -211,7 +211,7 @@ body[data-device='touch'] .prompt { min-height: 48px; padding: 0 20px; border-ra
 .sum { display: grid; grid-template-columns: auto 1fr; gap: 8px 26px; font-size: 17px; margin: 6px 0 16px; }
 .sum dt { color: #b4d0ce; }
 .sum dd { font-weight: 600; font-variant-numeric: tabular-nums; }
-.ranks { list-style: none; max-height: 52dvh; overflow: auto; touch-action: pan-y; scrollbar-width: thin; scrollbar-color: #6fb5ae66 transparent; }
+.ranks { list-style: none; max-height: 52dvh; overflow: auto; touch-action: pan-y pinch-zoom; scrollbar-width: thin; scrollbar-color: #6fb5ae66 transparent; }
 .ranks li { display: grid; grid-template-columns: 2.6em 1fr auto 6.5em; gap: 12px; align-items: center; min-height: 44px; font-size: 17px; }
 .ranks b { color: #9dbfbd; font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
 .ranks span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
