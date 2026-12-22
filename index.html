@@ -3,10 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#040b14" />
     <title>어텐션의 씨앗 · 빛의 고양이 JEPA</title>
+    <link rel="preload" as="font" type="font/woff2" href="/assets/type/pond-kr.woff2" crossorigin />
+    <link rel="preload" as="image" href="/assets/art/title_v4_cat_keyart.webp" />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23040b14'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%239cf0e6'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23ffffff'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
   </head>
@@ -14,35 +18,86 @@
     <div id="app">
       <div id="canvas-mount"></div>
 
-      <!-- Frameless Atmospheric Game Title Screen over Luminous Spirit Cat Key Art -->
       <section id="title-overlay" class="title-overlay ui-interactive" aria-label="타이틀 화면">
         <div class="title-backdrop" aria-hidden="true"></div>
         <div class="title-vignette" aria-hidden="true"></div>
-        <div class="title-content">
-          <h1 class="title-main">어텐션의 씨앗</h1>
-          <div class="title-rule" aria-hidden="true"></div>
-          <p class="title-sub">내 손으로 키운 0.11M 빛의 고양이 JEPA</p>
-          <p id="title-continue-meta" class="title-meta hidden"></p>
-
-          <nav class="title-actions" aria-label="메인 메뉴">
-            <button id="btn-continue" class="title-link hidden" type="button" disabled>이어하기</button>
-            <button id="btn-new-game" class="title-link title-link-primary" type="button" disabled>여정 시작</button>
-            <button id="btn-title-endless" class="title-link" type="button">무한 자율 트라이얼</button>
-            <button id="btn-title-leaderboard" class="title-link" type="button">글로벌 랭킹 · 두뇌 대결</button>
+        <div class="pond-lights" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <div class="title-content" data-view="home">
+          <div class="title-home" id="title-home">
+            <header class="title-brand">
+              <img class="pond-lotus" src="/assets/art/props/shrine_lotus.png" alt="" draggable="false" />
+              <h1 class="title-main">어텐션<span>의</span> 씨앗</h1>
+            </header>
+            <nav class="title-actions" aria-label="여정 선택">
+              <button id="btn-continue" class="title-link hidden" type="button" disabled>
+                <span class="voyage-label">이어하기</span>
+                <span class="voyage-detail" id="title-continue-meta"></span>
+              </button>
+              <button id="btn-new-game" class="title-link title-link-primary" type="button" disabled>
+                <span class="voyage-label">여정 시작</span>
+                <span class="voyage-detail">고양이에게 첫 점프를 가르쳐 주세요</span>
+              </button>
+              <button id="btn-title-challenges" class="title-link" type="button" aria-controls="title-challenges">
+                <svg viewBox="0 0 24 24" class="paw-print" aria-hidden="true" fill="currentColor">
+                  <ellipse cx="4" cy="10.5" rx="2.1" ry="3" transform="rotate(-24 4 10.5)"/>
+                  <ellipse cx="9" cy="6" rx="2.25" ry="3.2" transform="rotate(-10 9 6)"/>
+                  <ellipse cx="15" cy="6" rx="2.25" ry="3.2" transform="rotate(10 15 6)"/>
+                  <ellipse cx="20" cy="10.5" rx="2.1" ry="3" transform="rotate(24 20 10.5)"/>
+                  <path d="M12 10.5c-2.1 0-4 2.2-5.9 5C3.4 19.6 7 22.2 10 21a5.5 5.5 0 0 1 4 0c3 1.2 6.6-1.4 3.9-5.5-1.9-2.8-3.8-5-5.9-5Z"/>
+                </svg>
+                고양이의 도전
+              </button>
+            </nav>
+            <nav class="title-tools" aria-label="기록과 설정">
+              <button id="btn-title-leaderboard" type="button" aria-label="세계 순위" title="기록 비교와 다른 고양이 관전">
+                <svg viewBox="0 0 28 28" aria-hidden="true">
+                  <path d="M7.5 4.4h13C20.5 11 19 17 14 18 9 17 7.5 11 7.5 4.4ZM7.5 7H3Q3 14 10 14.5M20.5 7H25Q25 14 18 14.5M14 18v4m-4 1.5q4-3 8 0M8.5 24h11"/>
+                  <path d="m14 7 1 2.4 2 .6-2 .8-1 2.7-1-2.7-2-.8 2-.6Z" fill="currentColor" stroke="none"/>
+                </svg>세계 순위
+              </button>
+              <button id="btn-act-recall" class="hidden" type="button" aria-controls="recall-drawer" title="이전 막으로 돌아가기">
+                <svg viewBox="0 0 28 28" aria-hidden="true">
+                  <path d="M14 8Q9 4 3 5.5v16Q9 20 14 24q5-4 11-2.5v-16Q19 4 14 8v16M7 10q2 0 4 1.5M7 14q2 0 4 1.5"/>
+                  <path d="m19.5 9 1 3.2 2.2.8-2.2.8-1 3.2-1-3.2-2.2-.8 2.2-.8Z" stroke="none" fill="currentColor"/>
+                </svg>기억 회상
+              </button>
+              <button id="btn-title-load-brain" type="button" title="훈련한 고양이의 .brain 파일 열기">
+                <svg viewBox="0 0 28 28" aria-hidden="true">
+                  <path d="M3.5 16.8v5.1a2 2 0 0 0 2 2h17a2 2 0 0 0 2-2v-5.1M14 3v15m-6-6 6 6 6-6"/>
+                </svg>훈련 불러오기
+              </button>
+              <button id="btn-title-settings" type="button" title="소리와 조작 설정">
+                <svg viewBox="0 0 28 28" aria-hidden="true">
+                  <circle cx="14" cy="14" r="4"/>
+                  <path d="M12 2.8h4l.8 2.8 2.1.9L21.6 5l2.6 3-1.4 2.3.8 2 2.4.8v3l-2.8.8-.8 2 1.3 2.7-2.9 2.3-2.5-1.4-2 .7-.8 2.1h-3.4l-.8-2.4-2.1-.8-2.5 1.3-2.6-2.8 1.4-2.5-.9-2L2 15.4V12l2.6-.7.9-2-1.3-2.6L7 4.3l2.6 1.4 1.8-.8Z"/>
+                </svg>설정
+              </button>
+              <button id="btn-dev-gym" class="hidden" type="button">이동 시험장</button>
+            </nav>
+            <p id="title-imported" class="title-imported hidden" role="status"></p>
+          </div>
+          <nav class="title-choice hidden" id="title-challenges" aria-label="고양이의 도전">
+            <h2>고양이의 도전</h2>
+            <p>고양이가 혼자 달릴 길을 고르세요.</p>
+            <div class="course-list">
+              <button id="btn-title-endless" type="button">
+                <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M14 14C10 9 9 8 6.8 8A5.7 6 0 0 0 6.8 20C12 20 16 8 21 8a5.7 6 0 0 1 0 12C18.7 20 17 18 14 14Z"/></svg>
+                무한 도전<small>보스를 이길 때마다 다음 구역이 열려요.</small></button>
+              <button id="btn-title-daily" type="button">
+                <svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="6"/><path d="M14 2v3m0 18v3M2 14h3m18 0h3M5.5 5.5l2.1 2.1m12.8 12.8 2.1 2.1m0-17-2.1 2.1M7.6 20.4l-2.1 2.1"/></svg>
+                오늘의 도전<small>매일 바뀌는 공통 코스에서 점수를 겨뤄요.</small></button>
+            </div>
+            <button type="button" class="pond-back" id="btn-challenge-back">돌아가기</button>
           </nav>
-
-          <div class="title-sub-actions">
-            <button id="btn-title-load-brain" class="title-mini-link" type="button">두뇌(.brain) 불러오기</button>
-            <span class="title-sep" aria-hidden="true">·</span>
-            <button id="btn-title-settings" class="title-mini-link" type="button">설정</button>
-            <button id="btn-act-recall" class="title-mini-link hidden" type="button">기억 회상</button>
-            <button id="btn-dev-gym" class="title-mini-link hidden" type="button">이동 시험장</button>
-          </div>
-          <input id="brain-file-input" type="file" accept=".brain,application/octet-stream" class="hidden" />
-
-          <div id="recall-drawer" class="recall-drawer hidden" aria-label="막 회상 선택">
+          <nav class="title-choice hidden" id="recall-drawer" aria-label="기억 회상">
+            <h2>기억 회상</h2>
+            <p>다시 시작할 막을 고르세요.</p>
             <div class="recall-grid" id="recall-grid"></div>
-          </div>
+            <button type="button" class="pond-back" id="btn-recall-back">돌아가기</button>
+          </nav>
+          <input id="brain-file-input" type="file" accept=".brain,application/octet-stream" class="hidden" />
         </div>
       </section>
 
@@ -59,7 +114,7 @@
             <span id="intro-dot-3" class="intro-dot"></span>
           </div>
           <p id="intro-line" class="intro-line"></p>
-          <span class="intro-skip">Space 다음 · Esc 건너뛰기</span>
+          <span class="intro-skip"><span class="key-hint">Space 다음 · Esc 제목으로</span><span class="tap-hint">화면을 탭하면 다음으로</span></span>
         </div>
       </section>
 
@@ -101,7 +156,7 @@
               <!-- Frameless 1-line Live JEPA Neural Pulse (Real 48D Latent Wave + 0.11M Latency) -->
               <div id="hud-jepa-pulse" class="hud-jepa-pulse" aria-label="실시간 JEPA 뇌 파형">
                 <canvas id="jepa-latent-canvas" width="76" height="14"></canvas>
-                <span id="jepa-pulse-pct" class="jepa-pulse-pct">JEPA 0%</span>
+                <span id="jepa-pulse-pct" class="jepa-pulse-pct">길을 배우는 중</span>
                 <span id="jepa-pulse-spec" class="jepa-pulse-spec">0.11M · 0 스텝</span>
               </div>
             </div>
@@ -138,6 +193,12 @@
           <div class="boss-cinema-rule" aria-hidden="true"></div>
         </div>
 
+        <button type="button" id="pond-return" class="hidden ui-interactive">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 16V3m-6 6 6-6 6 6M3 19q2 2 5 1t8 0 5-1"/>
+          </svg>
+          연못으로 귀환
+        </button>
         <div class="hud-top-right ui-interactive">
           <div class="hud-mobile-corner" aria-label="모바일 게임 메뉴">
             <button id="btn-mobile-map" class="hud-rune-btn" type="button" tabindex="-1" aria-label="지도 열기">
@@ -207,9 +268,9 @@
         </div>
 
         <div id="trial-handover-overlay" class="trial-handover-overlay hidden ui-interactive" aria-live="assertive">
-          <p class="trial-handover-sub">무한 자율 트라이얼</p>
-          <p id="trial-handover-line" class="trial-handover-line">이제 무엇을 해야 하는지 알려주지 않아도 됩니다.</p>
-          <span class="trial-handover-hint">Space 즉시 출발 · Esc 메뉴</span>
+          <p class="trial-handover-sub">무한 도전</p>
+          <p id="trial-handover-line" class="trial-handover-line">이제 고양이가 혼자 달려요.</p>
+          <span class="trial-handover-hint"><span class="key-hint">Space 즉시 출발 · Esc 메뉴</span><span class="tap-hint">화면을 탭하면 바로 출발해요</span></span>
         </div>
 
         <div id="practice-pill" class="practice-pill hidden" aria-live="polite">
@@ -224,14 +285,15 @@
           <header class="modal-header">
             <div>
               <h2 id="shrine-title">연못 물거울</h2>
-              <p class="modal-sub">생명 회복 · 기억 저장 · 고양이 두뇌 복습</p>
+              <p class="modal-sub">체력을 회복하고 여정을 저장해요.</p>
             </div>
             <button id="btn-close-shrine" class="btn-icon-close" type="button" aria-label="닫기">닫기</button>
           </header>
 
           <nav class="tab-bar" role="tablist">
-            <button class="tab-btn active" data-tab="dream" type="button" role="tab">고양이 두뇌 · 꿈 복습</button>
-            <button class="tab-btn" data-tab="travel" type="button" role="tab">물거울 이동 · 기록</button>
+            <button class="tab-btn active" data-tab="dream" type="button" role="tab">훈련과 도전</button>
+            <button class="tab-btn" data-tab="travel" type="button" role="tab">이동 · 기록</button>
+            <button type="button" class="tab-btn pace-open" id="btn-shrine-pace" aria-haspopup="dialog">성장 비교</button>
           </nav>
 
           <div id="shrine-body" class="modal-body"></div>
@@ -239,22 +301,23 @@
       </div>
 
       <!-- Global Leaderboard & Shared .brain Battle Overlay (Cloudflare D1 + Edge Cache) -->
-      <div id="leaderboard-modal" class="modal-backdrop hidden ui-interactive" role="dialog" aria-modal="true" aria-label="글로벌 JEPA 랭킹">
+      <div id="leaderboard-modal" class="modal-backdrop hidden ui-interactive" role="dialog" aria-modal="true" aria-label="세계 순위">
         <div class="modal-panel sanctuary-panel lb-panel">
           <header class="modal-header">
             <div>
-              <h2>글로벌 JEPA 랭킹 · 두뇌 대결</h2>
-              <p id="lb-header-sub" class="modal-sub">0.11M 고양이 AI 자율 돌파 기록 · 랭커 두뇌(.brain)를 불러와 같은 시드에서 대결합니다</p>
+              <h2>세계 순위</h2>
+              <p id="lb-header-sub" class="modal-sub">고양이가 혼자 달린 기록을 비교해 보세요.</p>
             </div>
             <button id="btn-close-lb" class="btn-icon-close" type="button" aria-label="닫기">닫기</button>
           </header>
 
           <div class="lb-top-bar">
             <div class="tab-bar lb-tabs" role="tablist">
-              <button class="tab-btn active" data-lb-board="endless" type="button" role="tab">무한 트라이얼</button>
-              <button class="tab-btn" data-lb-board="daily" type="button" role="tab">오늘의 데일리 시드</button>
+              <button class="tab-btn active" data-lb-board="endless" type="button" role="tab">무한 도전</button>
+              <button class="tab-btn" data-lb-board="daily" type="button" role="tab">오늘의 도전</button>
             </div>
-            <button id="btn-lb-play-daily" class="btn-primary lb-daily-cta" type="button">오늘의 시드 도전</button>
+            <button id="btn-lb-play-endless" class="btn-primary lb-daily-cta" type="button">무한 도전 시작</button>
+            <button id="btn-lb-play-daily" class="btn-primary lb-daily-cta hidden" type="button">오늘의 도전 시작</button>
           </div>
 
           <div id="lb-list" class="lb-list"></div>
@@ -377,30 +440,47 @@
       <!-- New Game Overwrite Confirmation Modal -->
       <div id="newgame-confirm-modal" class="modal-backdrop hidden ui-interactive" role="dialog" aria-modal="true" aria-label="새 여정 확인">
         <div class="modal-panel confirm-panel">
-          <h2>새 빛의 고양이로 시작할까요?</h2>
+          <h2>새 여정을 시작할까요?</h2>
           <p id="newgame-confirm-meta" class="modal-sub"></p>
-          <p class="confirm-note">가중치가 0% 백지 상태로 초기화되며 기존 세이브는 백업됩니다.</p>
+          <p class="confirm-note">기존 여정은 백업하고 고양이는 처음부터 다시 배워요.</p>
           <div class="pause-actions">
-            <button id="btn-newgame-cancel" class="btn-primary" type="button">취소 (기존 유지)</button>
+            <button id="btn-newgame-cancel" class="btn-primary" type="button">돌아가기</button>
             <button id="btn-newgame-confirm" class="btn-ghost" type="button">새 여정 시작</button>
           </div>
         </div>
       </div>
 
       <!-- Clean Unified Pause Overlay (Works in BOTH Main Game AND Endless Trial!) -->
+      <div id="pace-modal" class="modal-backdrop hidden ui-interactive" role="dialog" aria-modal="true" aria-labelledby="pace-heading">
+        <div class="modal-panel pace-panel">
+          <header class="modal-header">
+            <h2 id="pace-heading">성장의 물거울</h2>
+            <button id="btn-close-pace" class="btn-icon-close" type="button" aria-label="비교 닫기">닫기</button>
+          </header>
+          <p class="pace-hint">같은 길에서 5초 도전! 마지막 착지와 최대 거리를 비교해요.</p>
+          <div class="pace-course"><canvas id="pace-canvas" width="1320" height="320" aria-label="예전 고양이와 지금의 고양이가 같은 발판을 건너는 모습"></canvas></div>
+          <div class="pace-split" aria-live="polite"><p id="pace-past"></p><p id="pace-now"></p></div>
+          <div class="pace-footer">
+            <p id="pace-note"></p>
+            <button id="btn-pace-again" type="button">다시 보기</button>
+          </div>
+        </div>
+      </div>
       <div id="pause-modal" class="modal-backdrop hidden ui-interactive" role="dialog" aria-modal="true" aria-label="일시정지">
         <div class="modal-panel pause-panel">
           <h2 id="pause-heading">일시정지</h2>
           <div class="pause-actions">
             <button id="btn-resume" class="btn-primary" type="button">계속하기</button>
-            <button id="btn-pause-trial-restart" class="btn-ghost hidden" type="button">동일 시드 재시작</button>
-            <button id="btn-pause-trial-back" class="btn-ghost hidden" type="button">본편 훈련장으로 복귀</button>
-            <button id="btn-pause-independence" class="btn-ghost" type="button">무한 자율 트라이얼 출발</button>
-            <button id="btn-pause-leaderboard" class="btn-ghost" type="button">글로벌 랭킹 · 데일리 시드</button>
-            <button id="btn-pause-dream" class="btn-ghost" type="button">즉시 꿈속 복습 (Dream)</button>
-            <button id="btn-pause-map" class="btn-ghost" type="button">기억의 지도 (M)</button>
+            <button id="btn-pause-trial-restart" class="btn-ghost hidden" type="button"><span>같은 길 재도전<small class="menu-note">첫 구역부터 다시 시작해요.</small></span></button>
+            <button id="btn-pause-trial-back" class="btn-ghost hidden" type="button">여정으로 복귀</button>
+            <button id="btn-pause-independence" class="btn-ghost" type="button"><span>무한 도전<small class="menu-note">고양이가 혼자 달리며 보스에 도전해요.</small></span></button>
+            <button id="btn-pause-dream" class="btn-ghost" type="button"><span>꿈속 복습<small class="menu-note">잠든 동안 내 점프와 대시를 다시 연습해요.</small></span></button>
+            <button id="btn-pause-leaderboard" class="btn-ghost" type="button">세계 순위</button>
+            <button id="btn-pause-map" class="btn-ghost" type="button">기억의 지도</button>
             <button id="btn-pause-recover" class="btn-ghost" type="button">안전 발판으로 복귀</button>
             <button id="btn-pause-settings" class="btn-ghost" type="button">설정</button>
+            <button id="btn-pause-follow" class="btn-ghost hidden" type="button"><span>고양이에게 맡기기<small class="menu-note"></small></span></button>
+            <button id="btn-pause-pace" class="btn-ghost pace-open" type="button" aria-haspopup="dialog">성장 비교</button>
             <button id="btn-pause-title" class="btn-ghost btn-danger-ghost" type="button">메인 메뉴로</button>
           </div>
           <p id="pause-controls-summary" class="pause-controls-summary"></p>
@@ -430,7 +510,7 @@
           <p id="ending-line" class="ending-line"></p>
           <p id="ending-stats" class="ending-stats"></p>
           <div class="pause-actions">
-            <button id="btn-ending-independence" class="btn-primary" type="button">무한 자율 트라이얼 도전</button>
+            <button id="btn-ending-independence" class="btn-primary" type="button"><span>무한 도전<small class="menu-note">고양이가 혼자 달려요. 보스를 이기면 다음 구역이 열려요.</small></span></button>
             <button id="btn-ending-explore" class="btn-ghost" type="button">훈련장으로 돌아가기</button>
             <button id="btn-ending-title" class="btn-ghost" type="button">메인 메뉴로</button>
           </div>
@@ -438,36 +518,41 @@
       </div>
 
       <!-- Endless Autonomous Run Result + Global Leaderboard Submit + Honest Diagnosis Overlay -->
-      <div id="trial-fail-modal" class="modal-backdrop hidden ui-interactive" role="dialog" aria-modal="true" aria-label="자율 트라이얼 기록">
+      <div id="trial-fail-modal" class="modal-backdrop hidden ui-interactive" role="dialog" aria-modal="true" aria-label="도전 기록">
         <div class="modal-panel trial-modal-panel">
-          <p id="trial-fail-kicker" class="independence-kicker">무한 자율 트라이얼 종료</p>
+          <p id="trial-fail-kicker" class="independence-kicker">무한 도전 종료</p>
           <h2 id="trial-fail-title">자율 주행 기록</h2>
-          <p id="trial-fail-sub" class="modal-sub"></p>
 
           <div id="trial-score-strip" class="trial-score-strip"></div>
-          <p id="trial-fail-detail" class="trial-diag-detail"></p>
 
-          <!-- 1-Click Global D1 Leaderboard Submit (with Optional Gzipped .brain Upload!) -->
-          <div class="lb-submit-box">
+          <div class="trial-action-grid">
+            <button id="btn-trial-retry-same" class="btn-primary" type="button">같은 길 재도전</button>
+            <button id="btn-trial-drill" class="btn-ghost" type="button"><span>약점 훈련<small class="menu-note">시범을 보이고 다시 도전해요.</small></span></button>
+            <button id="btn-trial-open-lb" class="btn-ghost" type="button">세계 순위</button>
+            <button id="btn-trial-other-course" class="btn-ghost" type="button">오늘의 도전</button>
+            <button id="btn-trial-exit" class="btn-ghost" type="button">여정으로 복귀</button>
+            <button id="btn-trial-mainmenu-fail" class="btn-ghost btn-danger-ghost" type="button">메인 메뉴로</button>
+          </div>
+          <details class="record-options" id="trial-registration">
+            <summary tabindex="0">세계 순위에 등록하기</summary>
+            <div class="lb-submit-box">
             <div class="lb-submit-row">
               <input id="lb-nickname-input" type="text" maxlength="16" placeholder="닉네임 (최대 16자)" aria-label="랭킹 닉네임" />
               <label class="lb-share-check">
-                <input id="lb-share-brain-check" type="checkbox" checked />
+                <input id="lb-share-brain-check" type="checkbox" />
                 <span>두뇌 공유</span>
               </label>
               <button id="btn-lb-submit" class="btn-primary" type="button">랭킹 등록</button>
             </div>
+            <p class="share-note">두뇌 공유를 켜면 다른 사람이 내 고양이를 불러와 달리는 모습을 볼 수 있어요.</p>
             <p id="lb-submit-msg" class="lb-submit-msg hidden"></p>
           </div>
-
-          <div class="trial-action-grid">
-            <button id="btn-trial-retry-same" class="btn-primary" type="button">동일 시드 재도전</button>
-            <button id="btn-trial-retry-daily" class="btn-ghost" type="button">오늘의 데일리 도전</button>
-            <button id="btn-trial-open-lb" class="btn-ghost" type="button">글로벌 랭킹 보기</button>
-            <button id="btn-trial-drill" class="btn-ghost" type="button">약점 집중 훈련</button>
-            <button id="btn-trial-exit" class="btn-ghost" type="button">본편 훈련장 복귀</button>
-            <button id="btn-trial-mainmenu-fail" class="btn-ghost btn-danger-ghost" type="button">메인 메뉴로</button>
-          </div>
+          </details>
+          <details class="record-options" id="trial-breakdown">
+            <summary tabindex="0">주행 분석 보기</summary>
+            <p id="trial-fail-detail" class="trial-diag-detail"></p>
+            <p id="trial-fail-sub" class="modal-sub"></p>
+          </details>
         </div>
       </div>
 
@@ -482,7 +567,7 @@
           <div class="pause-actions">
             <button id="btn-ind-download-brain" class="btn-primary" type="button">내 고양이 두뇌 소장 (.brain)</button>
             <button id="btn-ind-compare-brain" class="btn-ghost" type="button">다른 .brain 불러와 비교</button>
-            <button id="btn-ind-new-seed" class="btn-ghost" type="button">무한 트라이얼 이어서 도전</button>
+            <button id="btn-ind-new-seed" class="btn-ghost" type="button">무한 도전 이어서 도전</button>
             <button id="btn-ind-explore" class="btn-ghost" type="button">본편 훈련장 복귀</button>
             <button id="btn-ind-mainmenu" class="btn-ghost btn-danger-ghost" type="button">메인 메뉴로</button>
           </div>
@@ -505,13 +590,16 @@
               <path d="M14 5.5c3.2 4.8 6 8.3 6 11.7a6 6 0 0 1-12 0c0-3.4 2.8-6.9 6-11.7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
               <path d="M14 14v5M11.5 16.5h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             </svg>
+            <span class="tbtn-lbl">치유</span>
           </div>
 
           <div id="tbtn-interact" class="tbtn tbtn-interact hidden" role="button" tabindex="-1" data-touch="interact" aria-label="물거울 교감">
+            <span class="touch-target" id="touch-target" aria-hidden="true"></span>
             <svg viewBox="0 0 28 28" class="tbtn-ico" aria-hidden="true">
               <path d="M14 5.5c2.2 3.3 3.2 5.9 3.2 8.2a3.2 3.2 0 1 1-6.4 0c0-2.3 1-4.9 3.2-8.2Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" />
               <path d="M7.2 15.8c2.4 0 4.6 1.5 6.8 3.6 2.2-2.1 4.4-3.6 6.8-3.6-1 3.5-3.6 5.8-6.8 6.4-3.2-.6-5.8-2.9-6.8-6.4Z" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" />
             </svg>
+            <span class="tbtn-lbl">확인</span>
           </div>
 
           <div id="tbtn-bash" class="tbtn tbtn-bash hidden" role="button" tabindex="-1" data-touch="echo" aria-label="배시">
@@ -527,6 +615,7 @@
               <path d="M4.5 14h15.5M14.5 8.5 20.5 14l-6 5.5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" />
               <path d="M6.5 9.5h5.5M6.5 18.5h7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" opacity="0.72" />
             </svg>
+            <span class="tbtn-lbl">대시</span>
           </div>
 
           <div class="tbtn tbtn-jump" role="button" tabindex="-1" data-touch="jump" aria-label="점프">
@@ -534,6 +623,7 @@
               <path d="M7.5 16.5 14 9.5l6.5 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
               <path d="M10.2 20.5 14 16.5l3.8 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" opacity="0.65" />
             </svg>
+            <span class="tbtn-lbl">점프</span>
           </div>
 
           <div class="tbtn tbtn-attack" role="button" tabindex="-1" data-touch="pulse" aria-label="공격">
@@ -542,11 +632,21 @@
               <path d="M6.5 21.5c5.8-1.4 11.4-7 15.2-15.2-1.1 6.2-4.6 11.4-10.4 14.5l-4.8.7Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
               <path d="M13 7.5c2.2 1.8 4.4 4 6.2 6.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity="0.78" />
             </svg>
+            <span class="tbtn-lbl">공격</span>
           </div>
         </div>
       </div>
     </div>
 
+    <section id="turn-phone" class="ui-interactive" aria-labelledby="turn-title" hidden>
+      <svg viewBox="0 0 96 84" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="16" y="31" width="66" height="36" rx="7" transform="rotate(-22 49 49)"/>
+        <path d="M16 36Q24 8 59 10l8 3m-7-10 7 10-12 4M72 36l4 10"/>
+      </svg>
+      <h2 id="turn-title">기기를 가로로 돌려 주세요</h2>
+      <p id="turn-hint">화면이 돌아가지 않으면 기기의 회전 잠금을 풀어 주세요.</p>
+      <button id="enter-landscape" type="button" hidden>가로 화면으로 전환</button>
+    </section>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -14,6 +14,7 @@
  * and surprise ripples) directly from model outputs — ZERO fake theatrical AI effects!
  */
 import { SeedJepaBrain, LATENT_DIM, type PolicyDistribution } from './jepaModel';
+import type { GoalEstimate } from './demonstratedGoals';
 import { ACT_DIM, encodeAction, type DecodedAction } from './observation';
 
 export type PlannerMode = 'A_untrained' | 'B_bc_only' | 'C_jepa_mpc_only' | 'D_jepa_bc_mpc' | 'E_pretrained';
@@ -108,6 +109,10 @@ export class SeedMpcPlanner {
     mode: PlannerMode = 'D_jepa_bc_mpc',
     options?: {
       horizon?: number;
+      destination?: GoalEstimate | null;
+      stalled?: number;
+      dropClearance?: number;
+      crossing?: import('./jumpPractice').Crossing;
       curiosityWeight?: number; // intrinsic motivation bonus when stuck/exploring
       combatPriority?: number;  // >1 in boss fights
       goalDirX?: number;        // coarse compass sign (-1..1) from observation[10]
@@ -119,6 +124,14 @@ export class SeedMpcPlanner {
     const combatW = options?.combatPriority ?? 1.0;
     const goalDirX = options?.goalDirX ?? (obs[10] || 1);
 
+    const goal = mode === 'D_jepa_bc_mpc' ? options?.destination : null;
+    // The goal is inferred upstream. Keep the original observation for learning.
+    if (goal) {
+      obs = obs.slice();
+      obs[10] = Math.sign(goal.dx);
+      obs[11] = Math.max(-1, Math.min(1, goal.dy / 300));
+      obs[12] = Math.min(1, Math.hypot(goal.dx, goal.dy) / 800);
+    }
     const z0 = brain.encodeSingle(obs, new Float32Array(LATENT_DIM));
     const pol0 = brain.inferPolicy(z0);
     const bcAction = greedyPolicyAction(pol0);
@@ -167,12 +180,31 @@ export class SeedMpcPlanner {
     const threatExposed = obs[37] > 0.5; // strictly observable staggered/recovery visual cue
     const effCombatW = hasVisibleThreat ? combatW * (threatExposed ? 1.45 : 1.0) : 0;
 
+    // Stop a confident imitation of a demonstration's endpoint from suppressing
+    // all alternatives. Only apply this on traversal, never to an explicit target.
+    const travel = mode === 'D_jepa_bc_mpc' && options?.stalled !== undefined && !goal && goalDirX > 0 && !obs[38];
+    const stuck = travel ? Math.min(1, Math.max(0, ((options?.stalled ?? 0) - .2) / .45)) : 0;
+    const crossing = mode === 'D_jepa_bc_mpc' ? options?.crossing : undefined;
+    // A release fitted to a previous crossing may miss a moving ledge.
+    // Reopen aerial recovery actions on descent when no nearby floor can
+    // catch the cat within the next control interval.
+    const falling = travel && !obs[3] && obs[1] > .12 && obs[5] && obs[16] > .9 &&
+      (obs[17] > .9 || obs[17] < -.06) && (obs[18] > .9 || obs[18] < -.06) &&
+      ((options?.dropClearance ?? Infinity) < 205 || obs[1] > .43 || obs[18] < -.06 || obs[19] < -.06);
     const candidates: { action: DecodedAction; vec: Float32Array }[] = [];
     if (useBcPrior) {
       candidates.push({ action: bcAction, vec: encodeAction(bcAction) });
     }
     for (let i = 0; i < CANDIDATE_MACROS.length; i++) {
       candidates.push({ action: CANDIDATE_MACROS[i], vec: this.macroVecs[i] });
+    }
+
+    // The original pool lacks a walking action to the left.
+    if (goal) {
+      const left = { ...CANDIDATE_MACROS[0], moveX: -1 as const };
+      candidates.push({ action: left, vec: encodeAction(left) });
+      const stop = { ...left, moveX: 0 as const };
+      candidates.push({ action: stop, vec: encodeAction(stop) });
     }
 
     const scored: {
@@ -186,6 +218,14 @@ export class SeedMpcPlanner {
     }[] = [];
 
     const discount = 0.88;
+    // A demonstrated arc gives an intermediate height prior, not a button sequence.
+    // It lets a goal on the far side of a gap be approached via a higher state.
+    const distance = (x: number, y: number) => {
+      if (!goal) return 0;
+      const u = Math.abs(goal.startDx) >= 72 ? Math.max(0, Math.min(1, 1 - x / goal.startDx)) : 1;
+      const arc = Math.min(140, goal.clearance) * 4 * u * (1-u);
+      return Math.hypot(x, y - arc);
+    };
     for (let c = 0; c < candidates.length; c++) {
       const cand = candidates[c];
       let curZ = z0;
@@ -199,7 +239,8 @@ export class SeedMpcPlanner {
 
       // Imitation Prior Anchor (Planning from Imitation — anchors search to player's learned style!)
       if (bcPriorWeight > 0) {
-        totalScore += bcPriorWeight * policyLogProb(pol0, cand.action);
+        const prior = policyLogProb(pol0, cand.action);
+        totalScore += bcPriorWeight * (travel ? Math.max(-5, prior) * (1 - stuck) : prior);
       }
 
       for (let h = 0; h < horizon; h++) {
@@ -226,6 +267,7 @@ export class SeedMpcPlanner {
           firstZNext = new Float32Array(nextZ);
           firstRo = ro;
         }
+        const before = goal ? distance(goal.dx - cumDx, goal.dy - cumDy) : 0;
         cumDx += ro.dx;
         cumDy += ro.dy;
         points.push({ dx: cumDx, dy: cumDy, hazard: ro.hazardProb, uncertainty: ro.uncertainty });
@@ -233,9 +275,13 @@ export class SeedMpcPlanner {
         // Slow-feature goal progress + directional displacement + risk-averse safety + combat value + intrinsic curiosity!
         // Note: NEVER reward groundProb indiscriminately — jumping cleanly over pits/waves must never be penalized!
         const dirProgress = (ro.dx / 55) * (goalDirX >= 0 ? 1 : -1);
+        // Value the *predicted endpoint* of a JEPA rollout. No bonus for pressing
+        // a demonstrated button. Near the target, overshooting now costs progress.
+        const progress = goal
+          ? (before - distance(goal.dx - cumDx, goal.dy - cumDy)) / 32 * 2.5 * goal.agreement
+          : ro.progress * 2.25 + dirProgress * 0.85;
         const stepValue =
-          ro.progress * 2.25 +
-          dirProgress * 0.85 +
+          progress +
           ro.hitProb * (1.85 * effCombatW) -
           ro.hazardProb * 7.4 +
           ro.uncertainty * curiosityW;
@@ -251,6 +297,26 @@ export class SeedMpcPlanner {
         if (cand.action.dashPressed && obs[17] < 0.5 && obs[13] < 0.5) totalScore -= 0.08;
       }
 
+      if (falling) {
+        if (!cand.action.jumpPressed) totalScore -= 12;
+        if (cand.action.moveX <= 0 || cand.action.dashPressed) totalScore -= 6;
+      } else if (crossing) {
+        const a = cand.action;
+        // A late takeoff is harder to correct than a short hold. Keep the
+        // model's own risk estimates and combat scores in the comparison.
+        const penalty = 8 * Number(a.moveX !== 1) + 11 * Number(a.jumpPressed !== crossing.launch)
+          + 7 * Number(a.jumpHeld !== crossing.hold) + 6 * Number(a.dashPressed);
+        totalScore -= penalty * crossing.confidence;
+      }
+      if (travel) {
+        const a = cand.action;
+        // A planted cat with neither momentum nor thrust cannot advance.
+        if (obs[3] && Math.abs(obs[0]) < .02 && !a.moveX && !a.dashPressed) {
+          totalScore = Math.min(0, totalScore);
+        }
+        if (a.moveX <= 0) totalScore -= stuck * 12;
+        if (obs[3] && !a.jumpPressed && (obs[17] > .9 || obs[24])) totalScore -= stuck * 9;
+      }
       scored.push({
         candIdx: c,
         action: cand.action,

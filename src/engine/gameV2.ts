@@ -183,6 +183,7 @@ export interface HudSnapshotV2 {
     trialTotalElapsedSec: number;
     trialHandoverLine: string | null;
     trialProgressPct: number;
+    idleSecondsLeft: number | null;
     drillRemainingSec: number;
     unknownBossName: string | null;
   };
@@ -372,6 +373,26 @@ export class GameV2 {
   public isDevMode = false;
   private respawningT = 0;
   private pitRecoverT = 0;
+  private nestLift = false;
+  private orientationBlocked = false;
+
+  public setOrientationBlocked(blocked: boolean): void {
+    if (blocked === this.orientationBlocked) return;
+    this.orientationBlocked = blocked;
+    this.lastRafMs = performance.now();
+    this.handoverFrameAt = null;
+    this.clearPendingEdges();
+    this.input.resetForRotation();
+  }
+
+  public returnFromNest(): void {
+    if (!this.inGame || this.paused || this.room.id !== 'm1_sunken') return;
+    const exit = this.room.portals.find((p) => p.targetRoomId === 'm1_pond');
+    if (!exit) return;
+    this.echo.aiming = false;
+    this.input.flushForModal();
+    this.loadRoom(exit.targetRoomId, exit.targetX, exit.targetY);
+  }
   private portalLockT = 0;
   private safePosX = 168;
   private safePosY = 640;
@@ -450,6 +471,39 @@ export class GameV2 {
   public keepImportedBrainOnNewGame = false;
   public partialAutonomyEnabled = false;
   private playerIdleForAutoT = 0;
+  private followOnce = false;
+
+  public suggestedDestination() {
+    if (this.trialMode !== 'none' || this.partialAutonomyEnabled || this.ai.isSpectatingSharedBrain) return null;
+    return this.ai.goalAt(this.room.id, this.buildObservableSnapshot());
+  }
+
+  public followSuggestedDestination(): boolean {
+    if (!this.suggestedDestination()) return false;
+    this.ai.resetEpisodeBoundary();
+    this.followOnce = this.partialAutonomyEnabled = true;
+    this.playerIdleForAutoT = .35;
+    this.clearAutoCommands();
+    return true;
+  }
+
+  private clearAutoCommands(): void {
+    this.aiPendingJumpEdge = this.aiPendingDashEdge = this.aiPendingAttackEdge = this.aiPendingBashEdge = false;
+    this.prevAiJumpHeld = false;
+    this.aiAutonomousAction = {
+      moveX: 0, jumpHeld: false, jumpPressed: false, dashPressed: false,
+      attackPressed: false, downPogo: false, bashEcho: false,
+    };
+  }
+
+  private endSuggestedRoute(): void {
+    if (this.followOnce) {
+      this.followOnce = this.partialAutonomyEnabled = this.ai.visual.isPartialAssist = false;
+      this.playerIdleForAutoT = 0;
+      this.clearAutoCommands();
+      this.ai.resetEpisodeBoundary();
+    }
+  }
   private aiAutonomousAction: DecodedAction = {
     moveX: 0,
     jumpHeld: false,
@@ -493,6 +547,7 @@ export class GameV2 {
   public trialSeed = 0;
   public trialElapsedSec = 0;
   public trialHandoverT = 0;
+  private handoverFrameAt: number | null = null;
   public trialDrillRemainSec = 0;
   public trialDrillFocus: TrialFailureDiagnosis['weakestSkill'] | null = null;
   public trialAllowOnlineAdapt = true;
@@ -500,6 +555,10 @@ export class GameV2 {
   public unknownBossEngaged = false;
   private trialLastCause: TrialFailureDiagnosis['cause'] = 'pitfall';
   private trialStuckSec = 0;
+  private static readonly IDLE_LIMIT = 15;
+  private trialIdleSec = 0;
+  private trialIdleX = 0;
+  private trialIdleBossHp = 0;
   private trialMaxX = 0;
   private trialReturnPos: { roomId: string; x: number; y: number } | null = null;
   private trialVictoryDelayT = 0;
@@ -540,6 +599,7 @@ export class GameV2 {
     }
 
     this.lastRafMs = performance.now();
+    document.addEventListener('visibilitychange', () => { this.handoverFrameAt = null; });
     this.app.ticker.add(() => this.onTick());
   }
 
@@ -608,7 +668,6 @@ export class GameV2 {
     this.audio.playDropletNote(0, 1.0);
     this.spawnWaterRipple(168, 796, 110, 0xb8f8ff);
     this.vfx.spawnRing(168, 640, 62, 0xdcfbff, 0.55, 2.5);
-    this.callbacks.onTransientToast(formatIntegerBytesSI('1', this.save.settings.scaleUnit), undefined, '#d8faff', 1900);
     this.emitHud();
 
     // v15 Streamlined Game Flow: ZERO intrusive full-screen tutorial popups interrupting gameplay!
@@ -685,6 +744,7 @@ export class GameV2 {
   }
 
   public setPaused(p: boolean): void {
+    this.handoverFrameAt = null;
     this.paused = p;
     this.input.flushForModal();
     this.clearPendingEdges();
@@ -755,6 +815,7 @@ export class GameV2 {
     this.flushPendingOpportunities();
     this.clearPendingEdges();
     this.ai.resetEpisodeBoundary();
+    this.endSuggestedRoute();
     if (!roomId.startsWith('trial_seed_')) {
       this.trialMode = 'none';
       this.trialStage = null;
@@ -763,6 +824,13 @@ export class GameV2 {
     }
 
     this.room = getRoomV2(roomId);
+    this.nestLift = false;
+    this.pitRecoverT = 0;
+    // Old saves can carry a spawn below the drain. Never make that point the rescue anchor.
+    if (this.room.id === 'm1_pond' && spawnY >= 796) {
+      spawnX = 650;
+      spawnY = 668;
+    }
     this.body = createKinematicBody(spawnX, spawnY);
     this.prevBodyX = spawnX;
     this.prevBodyY = spawnY;
@@ -951,6 +1019,7 @@ export class GameV2 {
     const now = performance.now();
     const rawDeltaMs = Math.max(0.1, now - this.lastRafMs);
     this.lastRafMs = now;
+    if (this.orientationBlocked) return;
     if (this.inGame && !this.paused) {
       this.frameDeltasMs.push(rawDeltaMs);
       if (this.frameDeltasMs.length > 600) this.frameDeltasMs.shift();
@@ -965,6 +1034,11 @@ export class GameV2 {
     }
 
     const polled = this.pollEffectiveInput(frameDt);
+    // A jump during bash must escape even when simulation time is nearly frozen.
+    if (!this.paused && this.room.id === 'm1_sunken' && this.bash.active && polled.jumpPressed) {
+      this.returnFromNest();
+      return;
+    }
 
     if (polled.pausePressed) {
       if (!this.paused) {
@@ -987,6 +1061,17 @@ export class GameV2 {
     if (this.paused) {
       this.renderScene(0, 1);
       return;
+    }
+
+    // Physics discards time beyond 50 ms per frame. Restore just that excess
+    // for the visible starting cue, without advancing physics or the score.
+    if (this.trialMode === 'handover') {
+      if (document.hidden) return;
+      if (this.handoverFrameAt !== null) {
+        const extra = Math.max(0, (now - this.handoverFrameAt) / 1000 - frameDt);
+        this.trialHandoverT = Math.max(0, this.trialHandoverT - extra);
+      }
+      this.handoverFrameAt = now;
     }
 
     this.save.playtimeSec += frameDt;
@@ -1233,6 +1318,8 @@ export class GameV2 {
     const isAct7AutoAllowed = this.partialAutonomyEnabled && this.trialMode === 'none' && !this.scriptedInput;
     if (isAct7AutoAllowed) {
       if (live.anyGameplayInput) {
+        this.endSuggestedRoute();
+        if (this.ai.visual.isPartialAssist) this.clearAutoCommands();
         this.playerIdleForAutoT = 0;
         this.ai.visual.isPartialAssist = false;
       } else {
@@ -1323,6 +1410,29 @@ export class GameV2 {
     this.elapsed += dt;
     this.prevBodyX = this.body.x;
     this.prevBodyY = this.body.y;
+
+    // Catch a tap across the full ledge, including overhanging feet and the first
+    // few frames after walking off. Keep the scripted ride out of training.
+    if (this.room.id === 'm1_sunken') {
+      const b = this.body;
+      if (!this.nestLift && inp.jumpPressed && b.x >= 125 && b.x <= 540 && b.y <= 635) {
+        this.nestLift = true;
+        this.bash.active = false;
+        this.echo.aiming = false;
+        this.ai.resetEpisodeBoundary();
+        this.vfx.spawnRing(b.x, b.y, 50, 0x9cf0e6, 0.4, 3);
+        this.audio.playDropletNote(2, 0.85);
+      }
+      if (this.nestLift) {
+        b.onGround = false;
+        b.vx = 0;
+        b.vy = -850;
+        b.x += Math.max(-950 * dt, Math.min(950 * dt, 300 - b.x));
+        b.y += b.vy * dt;
+        if (b.y <= 70) this.returnFromNest();
+        return;
+      }
+    }
 
     if (this.portalLockT > 0) this.portalLockT = Math.max(0, this.portalLockT - dt);
     if (this.invulnT > 0) this.invulnT = Math.max(0, this.invulnT - dt);
@@ -1479,7 +1589,8 @@ export class GameV2 {
     let updraftForce = 0;
     for (const u of this.activeUpdrafts) {
       if (this.body.x > u.x && this.body.x < u.x + u.w && this.body.y > u.y && this.body.y < u.y + u.h) {
-        updraftForce = u.power;
+        // The return current must let players land and explore the nest.
+        updraftForce = this.room.id === 'm1_sunken' ? 0 : u.power;
       }
     }
 
@@ -3932,16 +4043,14 @@ export class GameV2 {
   private checkDeepWaterOrAbyssRecovery(): void {
     if (this.pitRecoverT > 0 || this.respawningT > 0) return;
 
-    // Allow open downward portals (e.g., drained pond shaft -> m1_sunken, m2_hub -> m4_gate) across their ENTIRE shaft width!
+    // Only exempt the actual entry corridor. A miss on either side must still splash.
+    // Even inside it, an expired portal lock must never permit infinite free fall.
     for (const pt of this.room.portals) {
       const unlocked =
         (!pt.requiresFlag || this.worldFlags.has(pt.requiresFlag)) &&
         (!pt.requiresFlags || pt.requiresFlags.every((f) => this.worldFlags.has(f)));
-      if (pt.dir === 'down' && unlocked) {
-        if (this.body.x >= pt.x - 24 && this.body.x <= pt.x + pt.w + 24) {
-          return;
-        }
-      }
+      if (pt.dir === 'down' && unlocked && this.overlapsPortalX(pt)
+          && this.body.y < pt.y + pt.h + 38 && this.body.y <= this.room.height + 40) return;
     }
 
     // Check if standing on an intentional walkable shallow-water floor (e.g., m1_ear rescue floor, m2_mirror, m7_beyond_pond)
@@ -3978,6 +4087,9 @@ export class GameV2 {
       if (this.hp > 20) {
         this.damagePlayer(4, this.body.x);
       }
+      if (this.room.id === 'm1_pond' && this.body.x > 805 && this.body.x < 1165 && !this.worldFlags.has('act2_drained')) {
+        this.callbacks.onTransientToast('2막에서 열려요 · 지금은 위쪽 뿌리로', '오른쪽으로 점프해 건너세요.', '#b4fff0', 3100);
+      }
       this.pitRecoverT = 0.26;
       this.body.vx = 0;
       this.body.vy = 0;
@@ -3986,6 +4098,8 @@ export class GameV2 {
 
   public recoverToSafeCheckpoint(): void {
     if (!this.inGame) return;
+    this.endSuggestedRoute();
+    this.ai.resetEpisodeBoundary();
     this.pitRecoverT = 0;
     this.respawningT = 0;
     this.body.x = this.safePosX;
@@ -4141,6 +4255,10 @@ export class GameV2 {
     }
   }
 
+  private overlapsPortalX(pt: { x: number; w: number }): boolean {
+    return this.body.x + 12 > pt.x && this.body.x - 12 < pt.x + pt.w;
+  }
+
   private updatePortals(): boolean {
     const px = this.body.x;
     const py = this.body.y - 20;
@@ -4173,7 +4291,7 @@ export class GameV2 {
       }
 
       if (this.portalLockT > 0 || bossCombatActive) continue;
-      if (px + 12 > pt.x && px - 12 < pt.x + pt.w && py + 18 > pt.y && py - 18 < pt.y + pt.h) {
+      if (this.overlapsPortalX(pt) && py + 18 > pt.y && py - 18 < pt.y + pt.h) {
         if (isLocked) {
           continue;
         }
@@ -4855,8 +4973,10 @@ export class GameV2 {
           trialDifficulty: this.trialDifficulty,
           trialElapsedSec: Number(this.trialElapsedSec.toFixed(1)),
           trialTotalElapsedSec: Number(this.trialTotalElapsedSec.toFixed(1)),
-          trialHandoverLine: this.trialMode === 'handover' ? '이제 무엇을 해야 하는지 알려주지 않아도 됩니다.' : null,
+          trialHandoverLine: this.trialMode === 'handover' ? '이제 고양이가 혼자 달려요. 첫 점프를 지켜보세요.' : null,
           trialProgressPct: progPct,
+          idleSecondsLeft: this.trialMode === 'running' && this.trialIdleSec >= 0.6
+            ? Math.ceil(GameV2.IDLE_LIMIT - this.trialIdleSec) : null,
           drillRemainingSec: Math.max(0, Math.ceil(this.trialDrillRemainSec)),
           unknownBossName: this.unknownBoss ? this.unknownBoss.spec.name : null,
         };
@@ -4953,6 +5073,8 @@ export class GameV2 {
       aiDiag: {
         ready: this.ai.visual.ready,
         weightChecksumHex: this.ai.getWeightChecksumHex(),
+        inferredGoal: this.ai.goals.active,
+        goalExamples: this.ai.goals.snapshot().length,
         metrics: this.ai.metrics,
         trialRecord: this.ai.trialRecord,
         trialMode: this.trialMode,
@@ -5065,6 +5187,8 @@ export class GameV2 {
   // Real JEPA Neural Education, Act 7 Partial Autonomy & Final Chapter Independence
   // =========================================================================
   public togglePartialAutonomy(force?: boolean): boolean {
+    this.followOnce = false;
+    this.clearAutoCommands();
     this.partialAutonomyEnabled = force !== undefined ? force : !this.partialAutonomyEnabled;
     if (!this.partialAutonomyEnabled) {
       this.ai.visual.isPartialAssist = false;
@@ -5166,22 +5290,23 @@ export class GameV2 {
   }
 
   private mountEndlessSector(sectorSeed: number, difficulty: TrialDifficulty, skipHandover: boolean): void {
+    this.endSuggestedRoute();
     this.trialSeed = sectorSeed;
     this.trialDifficulty = difficulty;
     this.trialStage = buildVerifiedProceduralTrial(sectorSeed, difficulty);
     this.trialElapsedSec = 0;
     this.trialStuckSec = 0;
     this.trialMaxX = this.trialStage.spawnX;
+    this.trialIdleSec = 0;
+    this.trialIdleX = this.trialStage.spawnX;
+    this.trialIdleBossHp = 0;
+    // Do not carry the last combat command into the next sector's first input poll.
+    this.clearAutoCommands();
     this.trialVictoryDelayT = 0;
     this.trialLastCause = 'pitfall';
     this.trialDrillFocus = null;
     this.trialDrillRemainSec = 0;
     this.unknownBossEngaged = false;
-    this.aiPendingJumpEdge = false;
-    this.aiPendingDashEdge = false;
-    this.aiPendingAttackEdge = false;
-    this.aiPendingBashEdge = false;
-    this.prevAiJumpHeld = false;
     this.ai.clearTrialDiagnostics();
     this.ai.resetEpisodeBoundary();
 
@@ -5205,6 +5330,7 @@ export class GameV2 {
       this.ai.visual.isAutonomyActive = true;
     } else {
       this.trialMode = 'handover';
+      this.handoverFrameAt = null;
       this.trialHandoverT = 2.6;
       this.ai.visual.isAutonomyActive = false;
       this.body.facing = -1;
@@ -5220,6 +5346,7 @@ export class GameV2 {
   public exitToMainMenu(): void {
     this.cancelBossRematchIfActive();
     this.audio.stopBgm(0.2);
+    this.endSuggestedRoute();
     this.trialMode = 'none';
     this.trialStage = null;
     this.unknownBoss = null;
@@ -5514,7 +5641,7 @@ export class GameV2 {
 
     // 1. Handover emotional beat ("이제 무엇을 해야 하는지 알려주지 않아도 됩니다.")
     if (this.trialMode === 'handover') {
-      this.trialHandoverT -= dt;
+      this.trialHandoverT = Math.max(0, this.trialHandoverT - dt);
       this.body.facing = this.trialHandoverT > 1.1 ? -1 : 1;
       if (this.trialHandoverT <= 0) {
         this.trialMode = 'running';
@@ -5555,6 +5682,23 @@ export class GameV2 {
         this.audio.releaseIntroBgm('boss');
         this.vfx.spawnRing(this.unknownBoss.x, this.unknownBoss.y, 220, this.unknownBoss.spec.accent, 0.65, 4.5);
         this.callbacks.onTransientToast(this.unknownBoss.spec.name, `구역 ${this.trialSector} 보스 · 실시간 온라인 적응`, '#ffe885', 2400);
+      }
+
+      // Count active simulation time only. Repeating a jump or pacing over the same
+      // ground is not progress. In combat, allow retreats and standing attacks.
+      const boss = this.unknownBossEngaged ? this.unknownBoss : null;
+      const moved = boss ? Math.abs(this.body.x - this.trialIdleX) >= 24 : this.trialStuckSec === 0;
+      if (this.trialVictoryDelayT > 0 || moved || (boss && boss.hp !== this.trialIdleBossHp)) {
+        this.trialIdleSec = 0;
+        this.trialIdleX = this.body.x;
+        this.trialIdleBossHp = boss?.hp ?? 0;
+      } else {
+        this.trialIdleSec += dt;
+        if (this.trialIdleSec + 1e-8 >= GameV2.IDLE_LIMIT) {
+          this.trialLastCause = 'stalled';
+          this.triggerTrialFailure('stalled');
+          return;
+        }
       }
 
       if (this.trialVictoryDelayT > 0) {
@@ -5654,20 +5798,28 @@ export class GameV2 {
     const isAutoDrive = this.trialMode === 'running' || this.ai.visual.isPartialAssist;
     let sampledAiTick = false;
     if (isAutoDrive) {
+      this.playerLatchJump = this.playerLatchJumpHeld = this.playerLatchDash = false;
+      this.playerLatchAttack = this.playerLatchPogo = this.playerLatchBash = false;
       const res = this.ai.stepAutonomousControl(
         dt,
         snap,
         events,
         this.trialAllowOnlineAdapt,
-        this.trialStuckSec
+        this.trialMode === 'running' ? this.trialStuckSec : 0,
+        this.trialMode === 'running' ? `trial:${this.trialSeed}` : this.room.id,
+        this.trialMode === 'running'
       );
       if (res.isNewPlanTick) {
         sampledAiTick = true;
-        this.aiAutonomousAction = res.action;
-        if (res.action.jumpPressed) this.aiPendingJumpEdge = true;
-        if (res.action.dashPressed) this.aiPendingDashEdge = true;
-        if (res.action.attackPressed) this.aiPendingAttackEdge = true;
-        if (res.action.bashEcho) this.aiPendingBashEdge = true;
+        if (this.followOnce && !this.ai.goals.active) {
+          this.endSuggestedRoute();
+        } else {
+          this.aiAutonomousAction = res.action;
+          if (res.action.jumpPressed) this.aiPendingJumpEdge = true;
+          if (res.action.dashPressed) this.aiPendingDashEdge = true;
+          if (res.action.attackPressed) this.aiPendingAttackEdge = true;
+          if (res.action.bashEcho) this.aiPendingBashEdge = true;
+        }
       }
     } else {
       // Latch ALL 120Hz player button presses across the 100ms capture window -> 0% dropped human jumps/dashes!
@@ -5687,7 +5839,17 @@ export class GameV2 {
         downPogo: this.playerLatchPogo,
         bashEcho: this.playerLatchBash,
       };
-      sampledAiTick = this.ai.stepPlayerObservation(dt, this.room.id, snap, playerAct, events);
+      const demoRoom = this.trialMode === 'drill' ? `drill:${this.trialSeed}` : this.room.id;
+      const oldRoutes = this.ai.goals.learnedRoutes;
+      const oldLabel = this.ai.pace.label;
+      sampledAiTick = this.ai.stepPlayerObservation(dt, demoRoom, snap, playerAct, events);
+      if (this.trialMode === 'none' && !this.boss?.engaged) {
+        if (oldLabel !== this.ai.pace.label && this.ai.pace.label === '첫 1분') {
+          this.callbacks.onTransientToast('첫 1분 기록 · 메뉴에서 성장 비교', '더 연습한 다음 예전 고양이와 달려 보세요.', '#ffe6b5', 3200);
+        } else if (this.ai.goals.learnedRoutes > oldRoutes) {
+          this.callbacks.onTransientToast('길을 익혔어요 · 출발점에서 맡겨 보세요', '출발점에서 일시정지 메뉴를 여세요.', '#b4fff0', 2300);
+        }
+      }
       if (sampledAiTick) {
         this.playerLatchJump = false;
         this.playerLatchJumpHeld = false;

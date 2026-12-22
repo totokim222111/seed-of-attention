@@ -1,0 +1,10 @@
+{
+  "name": "어텐션의 씨앗",
+  "short_name": "어텐션의 씨앗",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "theme_color": "#040b14",
+  "background_color": "#040b14"
+}

@@ -17,6 +17,7 @@ export interface UiNavCallbacks {
 }
 
 const OVERLAY_PRIORITY = [
+  '#pace-modal',
   '#newgame-confirm-modal',
   '#leaderboard-modal',
   '#trial-fail-modal',
@@ -272,6 +273,11 @@ export class UniversalUiNavigator {
     this.setDevice('keyboard');
     const overlay = this.getTopOverlay();
     if (!overlay) return;
+    if (e.target instanceof HTMLInputElement && e.target.type === 'text' && !['Tab', 'Escape'].includes(e.code)) {
+      // Nicknames can include game hotkeys. Leave editing and IME composition to the browser.
+      e.stopPropagation();
+      return;
+    }
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
       document.body.classList.add('ui-nav-kbd');
     }
@@ -369,10 +375,9 @@ export class UniversalUiNavigator {
 
     // Universal Modal & Title Keyboard Navigation
     if (code === 'Escape' || code === 'Backspace') {
-      if (overlay.id !== 'title-overlay') {
+      if (this.callbacks.onCancelTopOverlay() || overlay.id !== 'title-overlay') {
         e.preventDefault();
         e.stopPropagation();
-        this.callbacks.onCancelTopOverlay();
       }
       return;
     }
@@ -534,7 +539,7 @@ export class UniversalUiNavigator {
 
           if (confirmPressed) {
             this.activateFocused();
-          } else if (cancelPressed && overlay.id !== 'title-overlay') {
+          } else if (cancelPressed) {
             this.callbacks.onCancelTopOverlay();
           }
         }

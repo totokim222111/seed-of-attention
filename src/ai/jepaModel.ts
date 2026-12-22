@@ -426,8 +426,11 @@ export class SeedJepaBrain {
         this.replayCursor = (this.replayCursor + 1) % this.maxReplaySize;
       }
     }
-    this.recentWorkingMem.push(copy);
-    if (this.recentWorkingMem.length > 256) this.recentWorkingMem.shift();
+    // Online updates used to sample the same transitions as validation.
+    if (!routeToVal) {
+      this.recentWorkingMem.push(copy);
+      if (this.recentWorkingMem.length > 256) this.recentWorkingMem.shift();
+    }
 
     this.metrics.totalTransitions++;
     if (tr.fromPlayer) {
@@ -783,7 +786,9 @@ export class SeedJepaBrain {
       for (let n = 0; n < M; n++) {
         const tr = batch[n];
         // Downweight fatal actions in BC so the policy imitates successful player habits rather than falls!
-        const sampleW = tr.isFailure ? 0.1 : tr.fromPlayer ? 1.0 : 0.55;
+        // Trial failures teach the world model, never the player's button habits.
+        if (!tr.fromPlayer) continue;
+        const sampleW = tr.isFailure ? 0.1 : 1.0;
         bcSamples++;
         const qOff = n * POL_OUT;
         const act = tr.act;
@@ -923,13 +928,19 @@ export class SeedJepaBrain {
   }
 
   /** Fast test-time online adaptation on recent high-surprise / combat transitions (anchors encoder & L2-SP!) */
-  public adaptOnline(steps = 1, lr = 6.5e-4): void {
-    if (this.recentWorkingMem.length < 8) return;
+  public adaptOnline(steps = 1, lr = 6.5e-4): boolean {
+    if (this.recentWorkingMem.length < 8 || this.heldOutVal.length < 5) return false;
     if (!this.anchorSnap) this.setContinualAnchor();
+    const validation = this.heldOutVal.slice(this.valCursor).concat(this.heldOutVal.slice(0,this.valCursor)).slice(-24);
+    const before = this.evaluateValidationScore(validation);
+    const snapshot = this.snapshotWeights();
+    const metrics = { ...this.metrics };
     for (let i = 0; i < steps; i++) {
       this.trainStep({
         batchSize: Math.min(16, this.recentWorkingMem.length),
-        lr,
+        // Reloaded files retain the step counter but start with empty Adam moments.
+        // Keep each in-flight adjustment small even after a long manual session.
+        lr: Math.min(lr, 3e-5),
         trainJepa: true,
         trainPolicy: false,
         prioritizeFailures: true,
@@ -937,6 +948,11 @@ export class SeedJepaBrain {
         onlineOnly: true,
       });
     }
+    const after = this.evaluateValidationScore(validation);
+    if (after.latentMse < before.latentMse && after.hazardBce <= before.hazardBce + 1e-5) return true;
+    this.restoreWeights(snapshot);
+    Object.assign(this.metrics, metrics);
+    return false;
   }
 
   /** Evaluate validation loss on a held-out subset without updating weights (for Dream Checkpoint Rollback!) */

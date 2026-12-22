@@ -20,6 +20,12 @@ const IDB_STORE = 'brains';
 const IDB_KEY = 'active_seed_brain_v14_2_blank';
 
 export interface GraduationTrialRecord {
+  // Relative flight data only. No room IDs, absolute positions or clocks.
+  flights?: number[][];
+  pace?: import('./pace').PaceRecord;
+  /** Optional bounded aggregates. Older files open with an empty goal memory. */
+  goals?: import('./demonstratedGoals').GoalExample[];
+  goalChecks?: { tested: number; verified: number };
   attempted: number;
   cleared: number;
   lastSeed: number | null;

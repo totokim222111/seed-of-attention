@@ -141,8 +141,7 @@ self.onmessage = (ev: MessageEvent<WorkerInMsg>) => {
   }
 
   if (data.type === 'adapt_online') {
-    brain.adaptOnline(data.steps ?? 1, data.lr ?? 6.5e-4);
-    sendWeightsSync(true);
+    if (brain.adaptOnline(data.steps ?? 1, data.lr ?? 6.5e-4)) sendWeightsSync(true);
     return;
   }
 

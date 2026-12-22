@@ -15,6 +15,7 @@
  *    Failure Cause Diagnosis, IndexedDB auto-save, and `.brain` Export / Import!
  */
 import { SeedJepaBrain, type BrainMetrics, type ExperienceTransition } from './jepaModel';
+import { DemonstratedGoals } from './demonstratedGoals';
 import { SeedMpcPlanner, type ImaginedTrajectory, type PlanResult } from './mpcPlanner';
 import {
   extractObservation,
@@ -34,6 +35,8 @@ import {
   type BrainFileMetadata,
   type GraduationTrialRecord,
 } from './brainFile';
+import { PaceBook } from './pace';
+import { JumpPractice } from './jumpPractice';
 import type { WorkerInMsg, WorkerOutMsg } from './trainWorker';
 
 export interface AiVisualState {
@@ -68,7 +71,7 @@ export interface DreamReport {
 }
 
 export interface TrialFailureDiagnosis {
-  cause: 'pitfall' | 'hazard' | 'boss_projectile' | 'boss_lunge' | 'enemy_contact' | 'timeout';
+  cause: 'pitfall' | 'hazard' | 'boss_projectile' | 'boss_lunge' | 'enemy_contact' | 'stalled' | 'timeout';
   causeTitle: string;
   causeDetail: string;
   predictedHazardAtFail: number;
@@ -100,6 +103,30 @@ export interface RecordedStepDiag {
 export class SeedAiBridge {
   public localBrain = new SeedJepaBrain(42);
   public planner = new SeedMpcPlanner();
+  public readonly goals = new DemonstratedGoals();
+  public readonly pace = new PaceBook();
+  private readonly practice = new JumpPractice();
+  // A plan and its consequence must use the same model. Keep training and
+  // saving localBrain, then adopt validated updates at the next sector/attempt.
+  private sectorBrain?: SeedJepaBrain;
+  private source: 'manual' | 'auto' | null = null;
+
+  private recordWithGoals(shared = false): GraduationTrialRecord {
+    const { tested, verified } = this.goals;
+    return { ...this.trialRecord, flights: this.practice.snapshot(), pace: shared ? undefined : this.pace.save(), goals: this.goals.snapshot(shared),
+      goalChecks: shared ? undefined : { tested, verified } };
+  }
+
+  private restoreGoals(meta?: BrainFileMetadata): void {
+    this.resetEpisodeBoundary();
+    this.goals.restore(meta?.trialRecord?.goals, meta?.trialRecord?.goalChecks);
+    this.pace.restore(meta?.trialRecord?.pace, (meta?.metrics.playerTransitions ?? 0)>0);
+    this.practice.restore(this.goals.snapshot(), meta?.trialRecord?.flights);
+    delete this.trialRecord.flights;
+    delete this.trialRecord.pace;
+    delete this.trialRecord.goalChecks;
+    delete this.trialRecord.goals;
+  }
   private worker: Worker | null = null;
   private ready = false;
   private pretrainedBaseBytes: Uint8Array | null = null;
@@ -175,6 +202,7 @@ export class SeedAiBridge {
     if (saved.ok && !saved.meta.metrics.pretrainedOrigin) {
       this.metrics = JSON.parse(JSON.stringify(saved.meta.metrics));
       if (saved.meta.trialRecord) this.trialRecord = { ...this.trialRecord, ...saved.meta.trialRecord };
+      this.restoreGoals(saved.meta);
       initialBytes = exportBrainBinary(this.localBrain, this.trialRecord, saved.meta.seedLabel);
     }
 
@@ -261,6 +289,7 @@ export class SeedAiBridge {
         if (!this.isSpectatingSharedBrain && msg.meta?.trialRecord) {
           this.trialRecord = { ...this.trialRecord, ...msg.meta.trialRecord };
         }
+        this.restoreGoals(msg.meta);
         this.refreshVisualMetrics();
         if (!this.isSpectatingSharedBrain) {
           void this.persistToIndexedDB();
@@ -286,6 +315,17 @@ export class SeedAiBridge {
     this.visual.playerTransitions = this.metrics.playerTransitions;
   }
 
+  private canFollowGoal(obs: Float32Array): boolean {
+    const nearThreat = obs[38] > .5 || obs[36] > 0 || Math.abs(obs[39]) > 0 || Math.abs(obs[40]) > 0 ||
+      (Math.abs(obs[33]) < .35 && (Math.abs(obs[33]) + Math.abs(obs[34]) > 0));
+    return !nearThreat && this.metrics.trainSteps >= 24;
+  }
+
+  public goalAt(room: string, snap: ObservableWorldSnapshot) {
+    const obs = extractObservation(snap);
+    return this.canFollowGoal(obs) ? this.goals.infer(room, snap.body, obs) : null;
+  }
+
   /** Lock current learned weights as the safe L2-SP anchor right before entering an unseen Graduation Trial */
   public snapshotTrialAnchor(): void {
     this.localBrain.setContinualAnchor();
@@ -308,9 +348,9 @@ export class SeedAiBridge {
     if (tr < 25 || steps < 15) {
       return {
         tier: 'untrained',
-        label: '미학습 (출발 불가)',
+        label: '첫걸음 연습 중',
         pct,
-        detail: '가중치가 초기화 상태입니다. 지금 졸업시험에 가면 절벽도 못 넘고 떨어집니다. 먼저 본편에서 점프·대시·전투를 보여 주세요.',
+        detail: '먼저 오른쪽 발판으로 뛰어 보세요. 고양이가 내 움직임을 보고 배워요.',
       };
     }
     if (tr < 120 || conf < 0.35) {
@@ -318,7 +358,7 @@ export class SeedAiBridge {
         tier: 'sprout',
         label: '걸음마 학습 중',
         pct,
-        detail: '기본 이동과 점프 궤적을 익히는 중입니다. 더 탐험하고 성소에서 꿈속 복습(Dream)을 돌리면 정밀도가 급상승합니다.',
+        detail: '점프와 대시를 몇 번 더 보여 준 뒤 꿈속 복습을 해 보세요.',
       };
     }
     if (tr < 280 || conf < 0.58) {
@@ -326,19 +366,23 @@ export class SeedAiBridge {
         tier: 'learning',
         label: '패턴 형성 중',
         pct,
-        detail: '당신의 도약·대시 패턴이 신경망에 자리 잡았습니다. 성소 꿈 복습 후 졸업시험에 도전해 보세요.',
+        detail: '꿈속 복습을 마치고 고양이가 혼자 얼마나 멀리 가는지 지켜보세요.',
       };
     }
     return {
       tier: 'ready',
       label: '독립 준비 완료',
       pct: Math.max(85, pct),
-      detail: '충분한 실제 경험과 세계 예측력이 축적되었습니다. 당신의 패턴대로 미지의 시드 돌파에 도전할 수 있습니다!',
+      detail: '이제 고양이에게 처음 보는 길을 맡겨 보세요.',
     };
   }
 
   /** Reset episode transition boundary when changing rooms or respawning */
   public resetEpisodeBoundary(): void {
+    this.goals.resetEpisode();
+    this.practice.reset();
+    this.sectorBrain = undefined;
+    this.source = null;
     this.prevObs = null;
     this.prevPredLatent = null;
     this.prevActVec = new Float32Array(8);
@@ -372,17 +416,33 @@ export class SeedAiBridge {
     playerAct: DecodedAction,
     events: { tookDamage: boolean; fellInHazard: boolean; landedHit: boolean; goalProgressDelta: number }
   ): boolean {
+    // A long idle is not a demonstration of how to approach a ledge.
+    const active = !!(playerAct.moveX || playerAct.jumpPressed || playerAct.jumpHeld || playerAct.dashPressed
+      || playerAct.attackPressed || playerAct.bashEcho || !snap.body.onGround
+      || events.landedHit || events.fellInHazard || events.tookDamage);
+    if (!this.isSpectatingSharedBrain && !this.pace.observe(dt, active, this.localBrain, this.metrics.trainSteps)) {
+      if (this.source) this.resetEpisodeBoundary();
+      return false;
+    }
+    if (roomId !== this.prevRoomId || this.source !== 'manual') {
+      this.prevRoomId = roomId;
+      this.resetEpisodeBoundary();
+      this.source = 'manual';
+    }
     this.stepAccum += dt;
     if (this.stepAccum < 0.1) return false;
     this.stepAccum = 0;
 
-    if (roomId !== this.prevRoomId) {
-      this.prevRoomId = roomId;
-      this.resetEpisodeBoundary();
-    }
-
     const obs = extractObservation({ ...snap, prevAction: this.prevActVec });
     const actVec = encodeAction(playerAct);
+    // Interruptions discard an unfinished segment. They never choose a destination.
+    if (events.tookDamage || events.fellInHazard || this.isSpectatingSharedBrain) {
+      this.goals.resetEpisode();
+      this.practice.reset();
+    } else {
+      this.practice.observe(snap, playerAct);
+      this.goals.observe(roomId, snap.body, obs, !!(playerAct.moveX || playerAct.jumpPressed || playerAct.dashPressed));
+    }
 
     // 1. Complete previous transition & measure real JEPA prediction surprise!
     if (this.prevObs) {
@@ -512,8 +572,20 @@ export class SeedAiBridge {
     snap: ObservableWorldSnapshot,
     events: { tookDamage: boolean; fellInHazard: boolean; landedHit: boolean; goalProgressDelta: number },
     allowOnlineAdapt = true,
-    stuckSec = 0
+    stuckSec = 0,
+    roomId = this.prevRoomId,
+    competitive = false
   ): { action: DecodedAction; isNewPlanTick: boolean } {
+    if (this.source !== 'auto' || this.prevRoomId !== roomId) {
+      this.resetEpisodeBoundary();
+      this.source = 'auto';
+      this.prevRoomId = roomId;
+      if (competitive) {
+        this.sectorBrain = new SeedJepaBrain(42, 1);
+        unpackBrainWeights(this.sectorBrain, packBrainWeights(this.localBrain).flat);
+      }
+    }
+    const controller = this.sectorBrain ?? this.localBrain;
     this.stepAccum += dt;
     if (this.stepAccum < 0.1 && this.lastPlan) {
       return {
@@ -538,7 +610,7 @@ export class SeedAiBridge {
 
       let surprise = 0;
       if (this.prevPredLatent) {
-        surprise = this.localBrain.measureLatentSurprise(this.prevPredLatent, obs);
+        surprise = controller.measureLatentSurprise(this.prevPredLatent, obs);
         this.visual.lastSurprise = surprise;
         if (surprise > 0.5 || isFail) {
           this.visual.surprisePulseT = Math.min(1.0, 0.5 + surprise * 0.4);
@@ -600,21 +672,26 @@ export class SeedAiBridge {
         this.trialOnlineAdaptCount++;
         if (this.worker) {
           this.worker.postMessage({ type: 'adapt_online', steps: 1, lr: 6.5e-4 } satisfies WorkerInMsg);
-        } else {
-          this.localBrain.adaptOnline(1, 6.5e-4);
+        } else if (this.localBrain.adaptOnline(1, 6.5e-4)) {
           this.visual.onlineAdaptPulseT = 0.85;
           this.metrics = JSON.parse(JSON.stringify(this.localBrain.metrics));
         }
       }
     }
 
-    const plan = this.planner.plan(this.localBrain, obs, 'D_jepa_bc_mpc', {
+    const destination = this.goals.planGoal(roomId, snap.body, obs, competitive,
+      !this.canFollowGoal(obs) || events.tookDamage || events.fellInHazard || stuckSec > 1.2);
+    const plan = this.planner.plan(controller, obs, 'D_jepa_bc_mpc', {
       horizon: 4,
+      destination,
+      stalled: competitive ? stuckSec : undefined,
+      dropClearance: (snap.waterY ?? snap.roomHeight) - snap.body.y,
+      crossing: competitive && !obs[38] ? this.practice.suggest(snap) : undefined,
       curiosityWeight: stuckSec > 1.2 ? 0.36 : 0.08,
       combatPriority: snap.threats && snap.threats.length > 0 ? 1.85 : 1.0,
       goalDirX: snap.goalDirX,
     });
-    const zLive = this.localBrain.encodeSingle(obs);
+    const zLive = controller.encodeSingle(obs);
     for (let k = 0; k < 16; k++) this.visual.latentPreview16[k] = zLive[k * 3] ?? 0;
     this.visual.lastPlanMs = this.visual.lastPlanMs > 0 ? this.visual.lastPlanMs * 0.78 + plan.planMs * 0.22 : plan.planMs;
 
@@ -711,6 +788,13 @@ export class SeedAiBridge {
         weakLbl: '교전 간격 · 반격 타이밍',
         drill: '교전 반격 집중 재교육',
       },
+      stalled: {
+        title: '15초간 진행이 없어 도전 종료',
+        detail: '같은 곳에서 15초 동안 앞으로 나아가거나 보스에게 피해를 주지 못했어요.',
+        weak: 'jump_timing',
+        weakLbl: '전진과 도약',
+        drill: '전진과 도약 연습',
+      },
       timeout: {
         title: '제한 시간 초과 (정체 구간 발생)',
         detail: `낯선 지형 높이차 앞에서 확신이 낮아(불확실성 ${this.visual.uncertainty.toFixed(2)}) 전진이 지체되었습니다.`,
@@ -748,18 +832,18 @@ export class SeedAiBridge {
   /** Persist current brain weights cleanly to browser IndexedDB (strictly blocked during Spectator Mode!) */
   public async persistToIndexedDB(): Promise<void> {
     if (this.isSpectatingSharedBrain) return;
-    await saveBrainToIndexedDB(this.localBrain, this.trialRecord);
+    await saveBrainToIndexedDB(this.localBrain, this.recordWithGoals());
   }
 
   /** Export compact Int16-quantized `.brain` (v2) for online sharing (~220-255 KB gzipped -> 100% fits D1 budget!) */
   public exportShareBrainBytes(seedLabel = 'SEED_SHARE'): Uint8Array {
-    return exportBrainBinary(this.localBrain, this.trialRecord, seedLabel, 'q16');
+    return exportBrainBinary(this.localBrain, this.recordWithGoals(true), seedLabel, 'q16');
   }
 
   /** Load an opponent's shared `.brain` strictly in ephemeral Spectator Mode (NEVER overwrites personal brain!) */
   public async loadSpectatorBrainBytes(bytes: Uint8Array): Promise<{ ok: boolean; error?: string; meta?: BrainFileMetadata }> {
     if (!this.isSpectatingSharedBrain) {
-      this.personalBackupBytes = exportBrainBinary(this.localBrain, this.trialRecord, 'PERSONAL_BACKUP', 'f32');
+      this.personalBackupBytes = exportBrainBinary(this.localBrain, this.recordWithGoals(), 'PERSONAL_BACKUP', 'f32');
       this.personalTrialRecordBackup = { ...this.trialRecord };
     }
     this.isSpectatingSharedBrain = true;
@@ -791,12 +875,12 @@ export class SeedAiBridge {
         this.exportResolver = resolve;
         this.worker!.postMessage({
           type: 'export_brain',
-          trialRecord: { ...this.trialRecord },
+          trialRecord: this.recordWithGoals(),
           seedLabel,
         } satisfies WorkerInMsg);
       });
     }
-    const bytes = exportBrainBinary(this.localBrain, this.trialRecord, seedLabel);
+    const bytes = exportBrainBinary(this.localBrain, this.recordWithGoals(), seedLabel);
     return { bytes, filename: `${seedLabel}.brain` };
   }
 
@@ -834,6 +918,7 @@ export class SeedAiBridge {
     if (!this.isSpectatingSharedBrain && res.meta.trialRecord) {
       this.trialRecord = { ...this.trialRecord, ...res.meta.trialRecord };
     }
+    this.restoreGoals(res.meta);
     this.refreshVisualMetrics();
     if (!skipPersist && !this.isSpectatingSharedBrain) {
       await this.persistToIndexedDB();
@@ -843,8 +928,11 @@ export class SeedAiBridge {
 
   /** Reset brain cleanly on New Game: ALWAYS pure untrained random weights (Tabula Rasa 0%!) */
   public async resetForNewJourney(usePretrainedBase = false): Promise<void> {
-    await clearBrainIndexedDB();
+    this.goals.restore();
+    this.practice.restore([]);
+    this.pace.restore(undefined, false);
     this.resetEpisodeBoundary();
+    await clearBrainIndexedDB();
     this.recentDiag.length = 0;
     this.trialRecord = {
       attempted: 0,

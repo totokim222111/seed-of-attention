@@ -1,5 +1,13 @@
 import * as PIXI from 'pixi.js';
 import './style.css';
+import './title.css';
+import './petals.css';
+import './pace.css';
+import './landscape.css';
+import { installLandscape } from './landscape';
+import { showPace, stopPace } from './paceView';
+import { dressLabels, lettering, mountLettering } from './lettering';
+import { mountSpiritFrames } from './engine/spiritFrame';
 import { GameV2, type EndlessRunSummary, type HudSnapshotV2 } from './engine/gameV2';
 import type { ControllerFamily } from './engine/input';
 import type { DreamReport, TrialFailureDiagnosis } from './ai/aiBridge';
@@ -25,6 +33,8 @@ import { getRoomV2, WORLD_V2_ROOMS } from './data/worldV2';
 import { HERO_PROFILE_V2, TABLETS_V2 } from './data/loreV2';
 
 async function bootstrap() {
+  mountLettering();
+  mountSpiritFrames();
   const mount = document.getElementById('canvas-mount')!;
   const app = new PIXI.Application();
   await app.init({
@@ -44,6 +54,8 @@ async function bootstrap() {
   };
   window.addEventListener('orientationchange', () => setTimeout(syncCanvasViewport, 120));
   window.visualViewport?.addEventListener('resize', syncCanvasViewport);
+  const mobileView = installLandscape(syncCanvasViewport);
+  const pondReturn = document.getElementById('pond-return')!;
 
   // DOM Elements
   const titleOverlay = document.getElementById('title-overlay')!;
@@ -59,6 +71,11 @@ async function bootstrap() {
   const btnDevGym = document.getElementById('btn-dev-gym')!;
   const recallDrawer = document.getElementById('recall-drawer')!;
   const recallGrid = document.getElementById('recall-grid')!;
+  const titleContent = titleOverlay.querySelector<HTMLElement>('.title-content')!;
+  const titleHome = document.getElementById('title-home')!;
+  const titleChallenges = document.getElementById('title-challenges')!;
+  const btnChallenges = document.getElementById('btn-title-challenges')!;
+  const titleImported = document.getElementById('title-imported')!;
 
   const hud = document.getElementById('hud')!;
   const hudHpFill = document.getElementById('hud-hp-fill')!;
@@ -175,6 +192,7 @@ async function bootstrap() {
   const touchStickZone = document.getElementById('touch-stick-zone')!;
   const stickBase = document.getElementById('stick-base')!;
   const stickKnob = document.getElementById('stick-knob')!;
+  const touchTarget = document.getElementById('touch-target')!;
   const tbtnInteract = document.getElementById('tbtn-interact')!;
   const tbtnBash = document.getElementById('tbtn-bash')!;
   const tbtnHeal = document.getElementById('tbtn-heal')!;
@@ -210,7 +228,7 @@ async function bootstrap() {
     'touchend',
     (e) => {
       const target = e.target as HTMLElement | null;
-      if (target && target.closest('.modal-panel, input, select')) return;
+      if (target && target.closest('.modal-panel, #title-overlay, #turn-phone, #pond-return, input, select')) return;
       const now = Date.now();
       if (now - lastTouchEndMs < 320 && e.cancelable) {
         e.preventDefault();
@@ -229,6 +247,16 @@ async function bootstrap() {
   let activeLbBoard: 'endless' | 'daily' = 'endless';
   let mapTravelTargetRoomId: string | null = null;
   let lastDreamReport: DreamReport | null = null;
+  const dreamMessage = (report: DreamReport) => {
+    if (report.rolledBack) return '복습 뒤 예측이 불안정해져 이전 상태로 돌아갔어요.';
+    if (report.improved) return '복습을 마쳤어요. 연습 점수가 올랐어요.';
+    if (report.beforeVal.latentMse === report.afterVal.latentMse &&
+        report.beforeVal.hazardBce === report.afterVal.hazardBce &&
+        report.beforeVal.bcAcc === report.afterVal.bcAcc) {
+      return '아직 변화가 없어요. 발판을 몇 번 뛰어넘은 뒤 다시 복습해 보세요.';
+    }
+    return '복습을 마쳤어요. 연습 점수는 오르지 않았어요.';
+  };
   let lastRenderedDevice: ControllerFamily | null = null;
   let briefHintTimer: number | null = null;
   let lastFailedDiag: TrialFailureDiagnosis | null = null;
@@ -323,7 +351,10 @@ async function bootstrap() {
     }
   };
 
+  const paceModal = document.getElementById('pace-modal')!;
   const closeAllModals = () => {
+    stopPace();
+    paceModal.classList.add('hidden');
     shrineModal.classList.add('hidden');
     leaderboardModal.classList.add('hidden');
     mapModal.classList.add('hidden');
@@ -548,17 +579,11 @@ async function bootstrap() {
   /** Global Cloudflare D1 Leaderboard & Shared .brain Battle Modal Renderer */
   const renderLeaderboardEntries = (runs: LeaderboardRunEntry[], online: boolean, dailySeed: number) => {
     const daily = getDailyBoardInfo();
-    lbHeaderSub.textContent =
-      activeLbBoard === 'daily'
-        ? `오늘의 데일리 시드 #${dailySeed} (${daily.dateStr}) · 같은 지형에서 전 세계 고양이 AI 기록 경쟁`
-        : '0.11M 고양이 AI 무한 자율 돌파 랭킹 · 랭커 두뇌(.brain)를 불러와 같은 시드에서 직접 관전·대결합니다';
-    btnLbPlayDaily.textContent = `오늘의 시드 (#${dailySeed}) 도전`;
-
     lbList.textContent = '';
     if (runs.length === 0) {
       const emptyEl = document.createElement('div');
       emptyEl.className = 'lb-empty';
-      emptyEl.textContent = '아직 등록된 기록이 없습니다. 고양이 AI를 훈련해 첫 1위 기록을 남겨 보세요!';
+      emptyEl.textContent = '첫 기록의 주인공이 되어 보세요.';
       lbList.appendChild(emptyEl);
     } else {
       runs.forEach((r, idx) => {
@@ -576,23 +601,24 @@ async function bootstrap() {
 
         const metaEl = document.createElement('span');
         metaEl.className = 'lb-meta';
-        metaEl.textContent = `구역 ${r.sectors} · ${r.distance_m}m · 보스 ${r.bosses} · ${Number(r.avg_plan_ms || 2.1).toFixed(1)}ms`;
+        metaEl.textContent = `${r.sectors}구역 돌파 · ${r.distance_m}m · 보스 ${r.bosses}`;
 
         const scoreEl = document.createElement('span');
         scoreEl.className = 'lb-score';
-        scoreEl.textContent = r.score.toLocaleString();
+        scoreEl.textContent = `${r.score.toLocaleString()}점`;
 
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'lb-battle-btn';
 
         if (r.has_brain) {
-          btn.textContent = '이 AI 관전';
+          btn.textContent = '관전하기';
           btn.dataset.battleRun = r.id;
           btn.dataset.battleSeed = String(r.seed);
           btn.dataset.battleNick = r.nickname;
           btn.onclick = async () => {
             const runId = btn.dataset.battleRun!;
+            void mobileView.enter();
             const seed = Number(btn.dataset.battleSeed) || dailySeed;
             const nick = btn.dataset.battleNick || '랭커';
             btn.disabled = true;
@@ -614,17 +640,18 @@ async function bootstrap() {
             }
             closeAllModals();
             titleOverlay.classList.add('hidden');
-            showToast(`${nick}의 0.11M 고양이 두뇌 관전`, `동일 시드 #${seed} (내 두뇌는 안전 보존됨)`, '#80ffdb', 2600);
+            showToast(`${nick}의 고양이 관전`, '내 고양이가 배운 내용은 그대로 유지돼요.', '#80ffdb', 2600);
             game.startGraduationTrial(seed, 'standard', false, {
               endless: true,
               boardKey: activeLbBoard === 'daily' ? daily.boardKey : 'endless',
             });
           };
         } else {
-          btn.textContent = '시드 대결';
+          btn.textContent = '같은 길 도전';
           btn.dataset.raceSeed = String(r.seed);
           btn.onclick = () => {
             const seed = Number(btn.dataset.raceSeed) || dailySeed;
+            void mobileView.enter();
             closeAllModals();
             titleOverlay.classList.add('hidden');
             game.startGraduationTrial(seed, 'standard', false, {
@@ -640,40 +667,67 @@ async function bootstrap() {
     }
 
     lbFooterStatus.textContent = online
-      ? 'Cloudflare D1 + Edge Cache 실시간 연결됨 (Top 30 두뇌 자동 공유)'
-      : '오프라인 / 로컬 프리뷰 모드 · 로컬 최고 기록 표시 중';
+      ? (runs.some(r => r.has_brain) ? '훈련을 공유한 고양이만 관전할 수 있어요.' : '')
+      : '지금은 이 기기에 저장된 기록만 보여요.';
   };
 
+  let boardRequest = 0;
   const openLeaderboardModal = async (board: 'endless' | 'daily' = activeLbBoard) => {
+    const request = ++boardRequest;
     activeLbBoard = board;
+    const today = board === 'daily';
+    btnLbPlayDaily.classList.toggle('hidden', !today);
+    document.getElementById('btn-lb-play-endless')!.classList.toggle('hidden', today);
+    lbHeaderSub.textContent = today
+      ? '모두 같은 길을 달려요. 한국 시간 자정에 길이 바뀌어요.'
+      : '구역 돌파와 보스 격파, 이동 거리로 점수를 겨뤄요.';
+    lbFooterStatus.textContent = '';
     document.querySelectorAll<HTMLButtonElement>('[data-lb-board]').forEach((b) => {
       b.classList.toggle('active', b.dataset.lbBoard === activeLbBoard);
+      b.setAttribute('aria-selected', String(b.dataset.lbBoard === activeLbBoard));
     });
     lbList.innerHTML = `<div class="lb-empty">랭킹 불러오는 중...</div>`;
     leaderboardModal.classList.remove('hidden');
     uiNav.syncFocus();
     const res = await fetchLeaderboard(activeLbBoard, 30);
+    if (request !== boardRequest || leaderboardModal.classList.contains('hidden')) return;
     renderLeaderboardEntries(res.runs, res.online, res.dailySeed);
     uiNav.syncFocus();
   };
 
   /** Unified Pause Overlay (Works cleanly during Main Exploration AND Endless Autonomous Trial!) */
+  const routeButton = document.getElementById('btn-pause-follow')!;
   const openPauseOverlay = () => {
+    const goal = game.suggestedDestination();
+    routeButton.classList.toggle('hidden', !goal);
+    if (goal) {
+      const side = Math.abs(goal.dx) < 42 ? '' : goal.dx < 0 ? '왼쪽' : '오른쪽';
+      const level = goal.dy < -38 ? ' 위' : goal.dy > 38 ? ' 아래' : '';
+      const direction = (side + level).trim() || '이 길';
+      const destination = goal.local ? `${direction} · ${goal.support}번 도착` : `${direction} · 비슷한 길`;
+      routeButton.querySelector('small')!.textContent = destination;
+    }
     const inTrial = game.trialMode !== 'none';
-    pauseHeading.textContent = inTrial ? `자율 트라이얼 일시정지 · 구역 ${game.trialSector}` : '일시정지';
+    document.getElementById('btn-pause-pace')!.classList.toggle('hidden', inTrial || game.ai.isSpectatingSharedBrain);
+    lettering(pauseHeading, '일시정지', inTrial ? ` · ${game.trialSector}구역` : '');
     btnPauseTrialRestart.classList.toggle('hidden', !inTrial);
     btnPauseTrialBack.classList.toggle('hidden', !inTrial);
     btnPauseIndependence.classList.toggle('hidden', inTrial);
+    btnPauseDream.querySelector('small')!.textContent = '잠든 동안 내 점프와 대시를 다시 연습해요.';
     btnPauseDream.classList.toggle('hidden', inTrial);
-    btnPauseMap.classList.toggle('hidden', inTrial || game.room.isGym);
-    btnPauseRecover.classList.toggle('hidden', inTrial || game.room.isGym);
-    pauseControlsSummary.textContent = formatControlSummary(game.input.activeDevice);
+    btnPauseMap.classList.toggle('hidden', inTrial || Boolean(game.room.isGym));
+    btnPauseRecover.classList.toggle('hidden', inTrial || Boolean(game.room.isGym));
+    pauseControlsSummary.classList.toggle('hidden', !inTrial && game.input.isTouchUser);
+    pauseControlsSummary.textContent = inTrial
+      ? '제자리에서 15초간 진행이 없으면 이번 도전이 끝나요.'
+      : formatControlSummary(game.input.activeDevice);
     pauseModal.classList.remove('hidden');
     uiNav.syncFocus();
   };
 
   const renderHud = (h: HudSnapshotV2) => {
     hud.classList.toggle('hidden', !h.inGame);
+    pondReturn.classList.toggle('hidden', !h.inGame || h.paused || h.roomId !== 'm1_sunken');
     const isMobileHud =
       h.activeDevice === 'touch' ||
       game.input.isTouchUser ||
@@ -691,8 +745,9 @@ async function bootstrap() {
     if (h.ai.ready && !h.isGym) {
       const isAuto = h.ai.trialMode === 'running' || h.ai.partialAutonomy;
       hudJepaPulse.classList.remove('hidden');
-      jepaPulsePct.textContent = `JEPA ${h.ai.readinessPct}%`;
-      jepaPulsePct.classList.toggle('is-ready', h.ai.readinessTier === 'ready' || isAuto);
+      const routes = game.ai.goals.learnedRoutes;
+      jepaPulsePct.textContent = isAuto ? '혼자 달리는 중' : routes ? `익힌 길 ${routes}곳` : '길을 배우는 중';
+      jepaPulsePct.classList.toggle('is-ready', routes > 0 || isAuto);
       if (hudJepaRing) {
         const ringCirc = 110;
         const pctClamped = Math.max(0, Math.min(100, h.ai.readinessPct));
@@ -705,11 +760,12 @@ async function bootstrap() {
           : h.ai.lastEncodeMs > 0.01
             ? `${h.ai.lastEncodeMs.toFixed(1)}ms`
             : '로컬';
-      jepaPulseSpec.textContent = `0.11M · ${msTxt} · ${h.ai.trainSteps}스텝`;
+      jepaPulseSpec.textContent = isAuto ? `판단 ${msTxt}` : `도착 예측 ${game.ai.goals.verified}/${game.ai.goals.tested}`;
       renderLatentWave(h.ai.latentPreview16, isAuto);
 
       if (isAuto) {
-        hudAiPill.textContent = h.ai.trialMode === 'running' ? `구역 ${h.ai.trialSector} 자율` : '부분 자율';
+        hudAiPill.textContent = h.ai.trialMode === 'running' ? `구역 ${h.ai.trialSector} 자율`
+          : game.ai.goals.active ? '익힌 길 따라가기' : '부분 자율';
         hudAiPill.classList.add('is-auto');
         hudAiPill.classList.remove('hidden');
       } else {
@@ -741,12 +797,17 @@ async function bootstrap() {
       storyWhisper.classList.remove('show');
       storyWhisper.classList.add('hidden');
       transientToast.classList.add('hidden');
+      const course = trialHandoverOverlay.querySelector('.trial-handover-sub')!;
+      const courseName = h.ai.trialBoardKey.startsWith('daily:') ? '오늘의 도전' : '무한 도전';
+      if (course.textContent !== courseName || !course.firstElementChild) lettering(course, courseName);
       trialHandoverLine.textContent = h.ai.trialHandoverLine ?? '이제 무엇을 해야 하는지 알려주지 않아도 됩니다.';
       trialHandoverOverlay.classList.remove('hidden');
     } else {
       trialHandoverOverlay.classList.add('hidden');
     }
 
+    const idle = h.ai.idleSecondsLeft;
+    trialLiveBar.classList.toggle('idle-warning', idle !== null);
     if (h.ai.trialMode === 'running' || h.ai.trialMode === 'drill') {
       trialLiveBar.classList.remove('hidden');
       if (h.ai.trialMode === 'drill') {
@@ -754,9 +815,11 @@ async function bootstrap() {
         trialLiveMeta.textContent = `경험 ${h.ai.playerTransitions} · 오차 ${h.ai.latentPredMse}`;
       } else {
         const msTxt = h.ai.lastPlanMs > 0.01 ? `${h.ai.lastPlanMs.toFixed(1)}ms` : '로컬';
-        const boardTag = h.ai.trialBoardKey.startsWith('daily:') ? '데일리' : '무한 자율';
+        const boardTag = h.ai.trialBoardKey.startsWith('daily:') ? '오늘의 도전' : '무한 도전';
         trialLiveBadge.textContent = `${boardTag} · 0.11M (${msTxt})`;
-        trialLiveMeta.textContent = isMobileHud
+        trialLiveMeta.textContent = idle !== null
+          ? `진행 정체 · ${idle}초 후 종료`
+          : isMobileHud
           ? `구역 ${h.ai.trialSector} · ${h.ai.trialDistanceM}m · ${msTxt}`
           : `구역 ${h.ai.trialSector} · ${h.ai.trialDistanceM}m · 보스 ${h.ai.trialBossesDefeated} · ${h.ai.trialScore.toLocaleString()}점`;
       }
@@ -839,8 +902,15 @@ async function bootstrap() {
       !isAutonomousSpectate &&
       (touchMode === 'on' || (touchMode === 'auto' && game.input.isTouchUser));
 
-    const rawCue = h.interactPrompt ?? h.contextualHint;
-    const cue = rawCue && showTouch ? rawCue.replace(/^(확인|E|↑)\s*·\s*/u, '') : rawCue;
+    const touchPrompt = showTouch && h.interactPrompt;
+    if (touchPrompt) {
+      const target = touchPrompt.replace(/^(확인|E|↑)\s*·\s*/u, '');
+      if (touchTarget.textContent !== target) {
+        touchTarget.textContent = target;
+        tbtnInteract.setAttribute('aria-label', target + ' 확인');
+      }
+    }
+    const cue = touchPrompt || h.paused ? null : h.interactPrompt ?? h.contextualHint;
     if (cue) {
       hudBottomCue.textContent = cue;
       hudBottomCue.classList.remove('hidden');
@@ -868,51 +938,53 @@ async function bootstrap() {
 
   // Streamlined 2-Tab Water-Mirror Sanctuary (Zero charm shop, zero skilltree!)
   const renderShrineTab = (save: SaveStateV2) => {
-    document.querySelectorAll('#shrine-modal .tab-btn').forEach((b) => {
-      b.classList.toggle('active', b.getAttribute('data-tab') === activeShrineTab);
+    document.querySelectorAll('#shrine-modal [data-tab]').forEach((b) => {
+      const active = b.getAttribute('data-tab') === activeShrineTab;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', String(active));
     });
 
     if (activeShrineTab === 'dream') {
       const m = game.ai.metrics;
       const fp = m.styleFingerprint;
-      const ready = game.ai.getReadinessStatus();
-      const daily = getDailyBoardInfo();
-      const ms = (game.ai.visual.lastPlanMs || game.ai.visual.lastEncodeMs || 2.1).toFixed(1);
+      const planTime = game.ai.visual.lastPlanMs;
       const dreamHtml = lastDreamReport
-        ? `<div class="dream-result-box"><strong>꿈속 복습 결과</strong> · 잠재 오차 ${lastDreamReport.beforeVal.latentMse.toFixed(3)} → <strong>${lastDreamReport.afterVal.latentMse.toFixed(3)}</strong> ${lastDreamReport.rolledBack ? '(안전 체크포인트 유지)' : '(개선 ✓)'}</div>`
-        : `<div class="dream-result-box"><strong>고양이 두뇌 준비도 · ${ready.label} (${ready.pct}%)</strong><br/>${ready.detail}</div>`;
+        ? `<strong>꿈속 복습</strong><br/>${dreamMessage(lastDreamReport)}`
+        : `<strong>익힌 길 ${game.ai.goals.learnedRoutes}곳 · 도착 예측 ${game.ai.goals.verified}/${game.ai.goals.tested}</strong><br/>${game.ai.goals.learnedRoutes ? '성장 비교에서 예전 고양이와 함께 달려 보세요.' : '같은 발판으로 두 번 건너면 고양이가 길을 기억해요.'}`;
 
       shrineBody.innerHTML = `
         <div class="dream-studio">
-          ${dreamHtml}
-          <div class="ai-metrics-grid">
-            <div class="ai-stat-cell"><span>실제 신경망 (1M 미만)</span><strong>0.11M (${(m.trainableParams / 1000).toFixed(1)}K) · 580 KB</strong></div>
-            <div class="ai-stat-cell"><span>축적 경험 / 학습 스텝</span><strong>${m.playerTransitions} 전이 · ${m.trainSteps} 스텝</strong></div>
-            <div class="ai-stat-cell"><span>48D 예측 오차 (vs 셔플)</span><strong>${m.latentPredMse.toFixed(3)} / ${m.shuffleMse.toFixed(3)}</strong></div>
-            <div class="ai-stat-cell"><span>로컬 추론 / 습관 지문</span><strong>${ms}ms (서버0) · J${(fp.jumpRate * 100).toFixed(0)} D${(fp.dashRate * 100).toFixed(0)} A${(fp.attackRate * 100).toFixed(0)}</strong></div>
+          <div class="dream-result-box" role="status">${dreamHtml}</div>
+          <div class="dream-actions-row">
+            <button type="button" id="btn-shrine-dream-sleep" class="btn-primary">꿈속 복습<small class="menu-note">잠든 동안 내 점프와 대시를 다시 연습해요.</small></button>
+            <button type="button" id="btn-shrine-start-trial" class="btn-primary">무한 도전<small class="menu-note">고양이가 혼자 달리며 보스와 싸워요.</small></button>
+            <button type="button" id="btn-shrine-daily-trial" class="btn-ghost">오늘의 도전<small class="menu-note">매일 바뀌는 공통 코스에서 점수를 겨뤄요.</small></button>
+            <button type="button" id="btn-shrine-open-lb" class="btn-ghost">세계 순위<small class="menu-note">점수를 비교하고 같은 길에 도전해요.</small></button>
           </div>
-          <div class="jepa-vs-llm-box">
-            <div class="jepa-vs-llm-title">JEPA vs LLM — 왜 0.11M 파라미터로 ~2ms 만에 반응할까?</div>
-            <div class="jepa-vs-llm-cols">
-              <div class="jepa-vs-col"><strong>LLM (70B+)</strong>클라우드 GPU 필수 · 텍스트 토큰 순차 생성</div>
-              <div class="jepa-vs-col is-jepa"><strong>빛의 고양이 JEPA (0.11M)</strong>외부 서버 0 · 48차원 물리 잠재 공간에서 10갈래 미래를 ${ms}ms 만에 예측</div>
+          <details class="training-details">
+            <summary tabindex="0">훈련 파일과 학습 기록</summary>
+            <div class="dream-actions-row">
+              <button type="button" id="btn-shrine-export-brain" class="btn-ghost">훈련 저장<small class="menu-note">배운 내용을 .brain 파일로 내려받아요.</small></button>
+              <button type="button" id="btn-shrine-import-brain" class="btn-ghost">훈련 불러오기<small class="menu-note">파일을 열어 지금까지 배운 내용을 교체해요.</small></button>
             </div>
-          </div>
-          <div class="dream-actions-row">
-            <button type="button" id="btn-shrine-dream-sleep" class="btn-primary">잠들기 · 꿈속 복습 (Dream)</button>
-            <button type="button" id="btn-shrine-start-trial" class="btn-primary">무한 자율 트라이얼 출발</button>
-          </div>
-          <div class="dream-actions-row">
-            <button type="button" id="btn-shrine-daily-trial" class="btn-ghost">오늘의 데일리 시드 (#${daily.seed})</button>
-            <button type="button" id="btn-shrine-open-lb" class="btn-ghost">글로벌 랭킹 · 두뇌 대결</button>
-          </div>
-          <div class="dream-actions-row">
-            <button type="button" id="btn-shrine-export-brain" class="btn-ghost">내 고양이 두뇌 소장 (.brain)</button>
-            <button type="button" id="btn-shrine-import-brain" class="btn-ghost">외부 .brain 불러오기</button>
-          </div>
+            <p>${game.ai.goals.tested > 0 ? `지난 시범에서 고양이가 도착지를 미리 맞힌 횟수는 ${game.ai.goals.tested}번 중 ${game.ai.goals.verified}번이에요. ` : ''}같은 곳에서 같은 발판으로 두 번 이상 건너 보세요. 길을 익히면 출발점의 일시정지 메뉴에서 고양이에게 맡길 수 있어요.</p>
+            <p>고양이는 발판과의 거리, 속도 같은 단서를 모아 점프하면 어디에 착지할지 예상해요. 이 게임에서는 이런 단서를 압축해 다음 순간의 특징을 예측하는 데 JEPA를 써요.</p>
+            <p>성장 비교는 적이 없는 같은 코스에서 옛 기록과 지금의 점프를 비교해요. 멀리 뛰어도 착지하지 못한 발판은 세지 않아요.</p>
+            <div class="ai-metrics-grid">
+              <div class="ai-stat-cell"><span>학습한 동작 / 학습 횟수</span><strong>${m.playerTransitions}개 · ${m.trainSteps}회</strong></div>
+              <div class="ai-stat-cell"><span>점프 / 대시 / 공격 비율</span><strong>${(fp.jumpRate * 100).toFixed(0)}% · ${(fp.dashRate * 100).toFixed(0)}% · ${(fp.attackRate * 100).toFixed(0)}%</strong></div>
+              <div class="ai-stat-cell"><span>예측 오차 / 순서를 섞은 경우</span><strong>${m.latentPredMse.toFixed(3)} / ${m.shuffleMse.toFixed(3)}</strong></div>
+              <div class="ai-stat-cell"><span>매개변수 수 / 판단 시간</span><strong>${m.trainableParams.toLocaleString()}개 · ${planTime > 0 ? planTime.toFixed(1) + 'ms' : '측정 전'}</strong></div>
+            </div>
+          </details>
         </div>
       `;
 
+      const records = shrineBody.querySelector<HTMLDetailsElement>('.training-details')!;
+      records.ontoggle = () => {
+        if (records.open) records.scrollIntoView({ block: 'nearest' });
+      };
+      dressLabels(shrineBody);
       const sleepBtn = document.getElementById('btn-shrine-dream-sleep') as HTMLButtonElement;
       sleepBtn.onclick = async () => {
         sleepBtn.disabled = true;
@@ -921,6 +993,7 @@ async function bootstrap() {
         lastDreamReport = await game.ai.runDreamTraining(55);
         game.audio.playDropletNote(3, 0.9);
         renderShrineTab(save);
+        uiNav.syncFocus(document.getElementById('btn-shrine-dream-sleep'));
         game.emitHud();
       };
       document.getElementById('btn-shrine-start-trial')!.onclick = () => {
@@ -928,6 +1001,7 @@ async function bootstrap() {
         game.startGraduationTrial(undefined, 'standard', false, { endless: true, boardKey: 'endless' });
       };
       document.getElementById('btn-shrine-daily-trial')!.onclick = () => {
+        const daily = getDailyBoardInfo();
         closeAllModals();
         game.startGraduationTrial(daily.seed, 'standard', false, { endless: true, boardKey: daily.boardKey });
       };
@@ -949,6 +1023,7 @@ async function bootstrap() {
       const notes = save.styleMemory.memoryNotes.slice(-4).reverse();
       shrineBody.innerHTML = `
         <div class="dream-studio">
+          <p class="modal-sub">발견한 물거울을 선택하면 그곳으로 바로 이동해요. 아래에서 최근 기억도 볼 수 있어요.</p>
           ${shrines
             .map(
               (r) => `
@@ -989,7 +1064,8 @@ async function bootstrap() {
     onStoryWhisper: showStoryWhisper,
     onZoneBanner: showZoneBanner,
     onOpenShrine: (name, save) => {
-      shrineTitle.textContent = name;
+      lastDreamReport = null;
+      lettering(shrineTitle, name);
       activeShrineTab = 'dream';
       renderShrineTab(save);
       shrineModal.classList.remove('hidden');
@@ -1059,6 +1135,7 @@ async function bootstrap() {
       endingModal.classList.remove('hidden');
     },
     onReturnTitle: () => {
+      mobileView.leave();
       closeAllModals();
       trialLiveBar.classList.add('hidden');
       trialHandoverOverlay.classList.add('hidden');
@@ -1075,26 +1152,35 @@ async function bootstrap() {
       lastTrialSeedForCompare = seed;
       const sum = lastEndlessSummary;
       const isDaily = sum.boardKey.startsWith('daily:');
-      trialFailKicker.textContent = isDaily ? `오늘의 데일리 시드 #${sum.baseSeed}` : `무한 자율 트라이얼 · 시드 #${sum.baseSeed}`;
-      trialFailTitle.textContent =
-        sum.sectorsCleared > 0
-          ? `${sum.sectorsCleared}구역 돌파 · ${sum.score.toLocaleString()}점`
-          : `${sum.distanceM}m 도달 · ${diag.causeTitle}`;
-      trialFailSub.textContent = `0.11M (107,744) 파라미터 · 평균 ${sum.avgPlanMs.toFixed(1)}ms 판단 · 외부 서버 0회 · ${sum.totalElapsedSec}초 생존`;
+      lbShareBrainCheck.checked = false;
+      lettering(trialFailKicker, isDaily ? '오늘의 도전' : '무한 도전');
+      lettering(document.getElementById('btn-trial-other-course')!, isDaily ? '무한 도전' : '오늘의 도전');
+      const endings: Record<typeof diag.cause, string> = {
+        pitfall: '발판을 놓쳤어요', hazard: '장애물에 닿았어요',
+        boss_projectile: '보스의 탄환에 맞았어요', boss_lunge: '보스의 돌진에 맞았어요',
+        enemy_contact: '적과 부딪혔어요', stalled: '15초간 진행이 없어 종료됐어요',
+        timeout: '제한 시간이 끝났어요',
+      };
+      trialFailTitle.textContent = `${sum.sectorsCleared + 1}구역 · ${endings[diag.cause]}`;
+      trialFailModal.querySelectorAll('details').forEach(detail => { detail.open = false; });
+      trialFailSub.textContent = `코스 #${sum.baseSeed} · 0.11M (107,744) 파라미터 · 평균 ${sum.avgPlanMs.toFixed(1)}ms 판단 · 외부 서버 0회 · ${sum.totalElapsedSec}초 생존`;
       trialScoreStrip.innerHTML = `
         <div class="score-pill"><span>돌파 구역</span><strong>${sum.sectorsCleared}</strong></div>
         <div class="score-pill"><span>자율 거리</span><strong>${sum.distanceM}m</strong></div>
         <div class="score-pill"><span>보스 격파</span><strong>${sum.bossesDefeated}</strong></div>
         <div class="score-pill is-gold"><span>종합 점수</span><strong>${sum.score.toLocaleString()}</strong></div>
       `;
-      trialFailDetail.textContent = `${diag.causeDetail} (약점: ${diag.weakestSkillLabel})`;
+      trialFailDetail.textContent = diag.cause === 'stalled'
+        ? `구역 ${sum.sectorsCleared + 1} · ${diag.causeDetail}`
+        : `${diag.causeDetail} (약점: ${diag.weakestSkillLabel})`;
       lbNicknameInput.value = getSavedNickname();
       btnLbSubmit.disabled = false;
       btnLbSubmit.textContent = '랭킹 등록';
       lbSubmitMsg.classList.add('hidden');
-      document.getElementById('btn-trial-drill')!.textContent = `약점 훈련 (${diag.weakestSkillLabel})`;
+      document.querySelector('#btn-trial-drill > span')!.firstChild!.textContent = `약점 훈련 · ${diag.weakestSkillLabel}`;
       trialFailModal.classList.remove('hidden');
-      uiNav.syncFocus();
+      trialFailModal.querySelector('.trial-modal-panel')!.scrollTop = 0;
+      uiNav.syncFocus(document.getElementById('btn-trial-retry-same'));
     },
     onTrialVictory: (info) => {
       lastTrialSeedForCompare = info.seed;
@@ -1119,7 +1205,7 @@ async function bootstrap() {
       uiNav.syncFocus();
     },
     onTrialDrillDone: () => {
-      showToast('집중 재교육 및 꿈속 복습 완료!', '이제 동일 시드 졸업시험에 재도전합니다', '#80ffdb', 2600);
+      showToast('훈련과 복습을 마쳤어요.', '같은 길에 다시 도전해요.', '#80ffdb', 2600);
       game.startGraduationTrial(lastTrialSeedForCompare ?? undefined, game.trialDifficulty, false);
     },
   });
@@ -1127,6 +1213,10 @@ async function bootstrap() {
   // Universal Keyboard + Xbox/PlayStation/Nintendo Gamepad UI & Popup Navigator!
   const uiNav = new UniversalUiNavigator({
     onCancelTopOverlay: () => {
+      if (!paceModal.classList.contains('hidden')) {
+        document.getElementById('btn-close-pace')!.click();
+        return true;
+      }
       if (!newGameConfirmModal.classList.contains('hidden')) {
         newGameConfirmModal.classList.add('hidden');
         uiNav.syncFocus(btnContinue.classList.contains('hidden') ? btnNewGame : btnContinue);
@@ -1170,6 +1260,10 @@ async function bootstrap() {
         cancelIntroToTitle();
         return true;
       }
+      if (!titleOverlay.classList.contains('hidden') && titleHome.classList.contains('hidden')) {
+        backToTitleHome();
+        return true;
+      }
       return false;
     },
     onMapPan: (dx, dy) => worldMap.panByScreenDelta(dx, dy),
@@ -1203,6 +1297,7 @@ async function bootstrap() {
   };
 
   const cancelIntroToTitle = () => {
+    mobileView.leave();
     clearIntroTimers();
     introActive = false;
     introOverlay.classList.add('hidden');
@@ -1231,8 +1326,12 @@ async function bootstrap() {
     introLine.textContent = INTRO_LINES[idx];
     game.audio.playDropletNote(idx, idx === 0 ? 0.95 : 0.92);
     introTimers.push(
-      window.setTimeout(() => {
+      window.setTimeout(function nextBeat() {
         if (!introActive) return;
+        if (mobileView.blocked()) {
+          introTimers.push(window.setTimeout(nextBeat, 180));
+          return;
+        }
         if (idx < 2) showIntroBeat((idx + 1) as 0 | 1 | 2);
         else finishIntroIntoLiveGame();
       }, 2800)
@@ -1246,6 +1345,7 @@ async function bootstrap() {
   };
 
   const playOpeningIntro = () => {
+    void mobileView.enter();
     const skipParam = new URLSearchParams(window.location.search).get('skipIntro') === '1';
     titleOverlay.classList.add('fading');
     if (skipParam) {
@@ -1270,17 +1370,30 @@ async function bootstrap() {
   const hasExistingProgress = () =>
     game.hadExistingSave && (game.save.playtimeSec > 1 || game.save.learningBytes !== '1' || game.migratedFromV1);
 
+  function setTitleView(view: 'home' | 'challenge' | 'recall', focus?: HTMLElement) {
+    titleContent.dataset.view = view;
+    titleHome.classList.toggle('hidden', view !== 'home');
+    titleChallenges.classList.toggle('hidden', view !== 'challenge');
+    recallDrawer.classList.toggle('hidden', view !== 'recall');
+    if (focus) uiNav.syncFocus(focus);
+  }
+  function backToTitleHome() {
+    setTitleView('home', titleContent.dataset.view === 'recall' ? btnActRecall : btnChallenges);
+  }
+  btnChallenges.onclick = () => setTitleView('challenge', btnTitleEndless);
+  document.getElementById('btn-challenge-back')!.onclick = backToTitleHome;
+  document.getElementById('btn-recall-back')!.onclick = backToTitleHome;
   const refreshTitleButtons = () => {
+    setTitleView('home');
+    titleImported.classList.add('hidden');
     const canContinue = hasExistingProgress();
     btnContinue.classList.toggle('hidden', !canContinue);
     btnContinue.classList.toggle('title-link-primary', canContinue);
     btnNewGame.classList.toggle('title-link-primary', !canContinue);
+    lettering(btnNewGame.querySelector('.voyage-label')!, canContinue ? '새 여정' : '여정 시작');
     if (canContinue) {
       const r = getRoomV2(game.save.currentRoomId);
-      titleContinueMeta.textContent = `${r.name} · ${formatIntegerBytesSI(game.save.learningBytes, game.save.settings.scaleUnit)}${game.migratedFromV1 ? ' (구판 세이브 안전 이전됨)' : ''}`;
-      titleContinueMeta.classList.remove('hidden');
-    } else {
-      titleContinueMeta.classList.add('hidden');
+      titleContinueMeta.textContent = `${r.act}막 · ${r.name}`;
     }
 
     const allowRecall = game.save.clearedOnce || game.isDevMode;
@@ -1289,12 +1402,16 @@ async function bootstrap() {
     document.getElementById('dev-settings-block')!.classList.toggle('hidden', !game.isDevMode);
 
     if (allowRecall) {
+      const currentAct = getRoomV2(game.save.currentRoomId).act;
       recallGrid.innerHTML = [1, 2, 3, 4, 5, 6, 7]
-        .map((act) => `<button type="button" data-recall-act="${act}">${act}막</button>`)
-        .join('');
+        .map((act) => {
+          const start = WORLD_V2_ROOMS.find((room) => room.act === act && !room.isGym);
+          return `<button type="button" data-recall-act="${act}" aria-current="${act === currentAct ? 'location' : 'false'}"><span>${act}막</span>${start?.name ?? ''}</button>`;
+        }).join('');
       recallGrid.querySelectorAll<HTMLButtonElement>('[data-recall-act]').forEach((b) => {
         b.onclick = () => {
           titleOverlay.classList.add('hidden');
+          void mobileView.enter();
           game.jumpToActRecall(Number(b.dataset.recallAct));
         };
       });
@@ -1317,7 +1434,10 @@ async function bootstrap() {
     if (hasExistingProgress()) {
       const r = getRoomV2(game.save.currentRoomId);
       const mins = Math.max(1, Math.round(game.save.playtimeSec / 60));
-      newGameConfirmMeta.textContent = `기존 기록: ${r.name} · ${formatIntegerBytesSI(game.save.learningBytes, game.save.settings.scaleUnit)} · 약 ${mins}분`;
+      newGameConfirmModal.querySelector('.confirm-note')!.textContent = game.keepImportedBrainOnNewGame
+        ? '기존 여정은 백업하고 불러온 고양이와 출발해요.'
+        : '기존 여정은 백업하고 고양이는 처음부터 다시 배워요.';
+      newGameConfirmMeta.textContent = `${r.act}막 · ${r.name} · 약 ${mins}분`;
       newGameConfirmModal.classList.remove('hidden');
       uiNav.syncFocus(btnNewGameCancel);
       return;
@@ -1335,11 +1455,13 @@ async function bootstrap() {
   };
   btnContinue.onclick = () => {
     if (!appReady) return;
+    void mobileView.enter();
     titleOverlay.classList.add('fading');
     window.setTimeout(() => titleOverlay.classList.add('hidden'), 420);
     game.continueGame();
   };
 
+  pondReturn.onclick = () => game.returnFromNest();
   await game.init();
   appReady = true;
   btnNewGame.disabled = false;
@@ -1362,11 +1484,16 @@ async function bootstrap() {
   const setEchoMode = document.getElementById('set-echo-mode') as HTMLSelectElement;
   const setTuning = document.getElementById('set-tuning') as HTMLSelectElement;
 
+  const volumeInputs = [setBgm, setSfx, setVoice];
+  const paintVolume = () => volumeInputs.forEach(el => el.style.setProperty('--volume', el.value + '%'));
+  volumeInputs.forEach(el => el.addEventListener('input', paintVolume));
+
   const syncSettingsDom = () => {
     const s = game.save.settings;
     setBgm.value = String(Math.round(s.bgmVolume * 100));
     setSfx.value = String(Math.round(s.sfxVolume * 100));
     setVoice.value = String(Math.round(s.voiceVolume * 100));
+    paintVolume();
     setDmg.checked = s.showDamageNumbers;
     setShake.checked = s.screenShake;
     setFlash.checked = s.flashReduction;
@@ -1402,11 +1529,14 @@ async function bootstrap() {
   setEchoMode.onchange = () => game.setEchoMode(setEchoMode.value as 'A' | 'B');
   setTuning.onchange = () => game.setTuningPreset(setTuning.value as 'v2' | 'era10');
 
-  btnTitleEndless.onclick = () => {
+  const playEndless = () => {
+    void mobileView.enter();
     closeAllModals();
     titleOverlay.classList.add('hidden');
     game.startGraduationTrial(undefined, 'standard', false, { endless: true, boardKey: 'endless' });
   };
+  btnTitleEndless.onclick = playEndless;
+  document.getElementById('btn-lb-play-endless')!.onclick = playEndless;
   btnTitleLeaderboard.onclick = () => {
     void openLeaderboardModal('endless');
   };
@@ -1424,12 +1554,15 @@ async function bootstrap() {
       void openLeaderboardModal(b);
     };
   });
-  btnLbPlayDaily.onclick = () => {
+  const playToday = () => {
+    void mobileView.enter();
     const daily = getDailyBoardInfo();
     closeAllModals();
     titleOverlay.classList.add('hidden');
     game.startGraduationTrial(daily.seed, 'standard', false, { endless: true, boardKey: daily.boardKey });
   };
+  btnLbPlayDaily.onclick = playToday;
+  document.getElementById('btn-title-daily')!.onclick = playToday;
   btnLbSubmit.onclick = async () => {
     const sum = lastEndlessSummary ?? game.buildEndlessSummary();
     const nick = lbNicknameInput.value.trim() || '빛의고양이';
@@ -1478,10 +1611,9 @@ async function bootstrap() {
     settingsModal.classList.remove('hidden');
     uiNav.syncFocus();
   };
-  btnActRecall.onclick = () => {
-    recallDrawer.classList.toggle('hidden');
-  };
+  btnActRecall.onclick = () => setTitleView('recall', recallGrid.querySelector('button') ?? undefined);
   btnDevGym.onclick = () => {
+    void mobileView.enter();
     titleOverlay.classList.add('hidden');
     game.startTestGym();
   };
@@ -1489,9 +1621,7 @@ async function bootstrap() {
   // Minimal Corner HUD & Modal Buttons
   hudMinimapWrap.onclick = (e) => {
     if ((e.target as HTMLElement).closest('button')) return;
-    if (!game.inGame || game.room.isGym) return;
-    game.setPaused(true);
-    openIllustratedWorldMap(game.save);
+    document.getElementById('btn-hud-map')!.click();
   };
   const blurBtn = (ev?: Event) => {
     const el = (ev?.currentTarget ?? document.activeElement) as HTMLElement | null;
@@ -1505,7 +1635,7 @@ async function bootstrap() {
     blurBtn(e);
     if (!game.inGame || game.room.isGym) return;
     if (game.trialMode !== 'none') {
-      showToast('무한 자율 트라이얼 진행 중', '절차 생성 지형에서는 본편 지도가 비활성화됩니다', '#ffe88c', 1800);
+      showToast('도전 진행 중', '전체 지도는 본편에서 열 수 있어요.', '#ffe88c', 1800);
       return;
     }
     game.setPaused(true);
@@ -1539,7 +1669,7 @@ async function bootstrap() {
     blurBtn(e);
     if (!game.inGame || game.room.isGym) return;
     if (game.trialMode !== 'none') {
-      showToast('무한 자율 트라이얼 진행 중', '절차 생성 지형에서는 본편 지도가 비활성화됩니다', '#ffe88c', 1800);
+      showToast('도전 진행 중', '전체 지도는 본편에서 열 수 있어요.', '#ffe88c', 1800);
       return;
     }
     game.setPaused(true);
@@ -1551,6 +1681,22 @@ async function bootstrap() {
     openPauseOverlay();
   };
 
+  let paceSource: HTMLElement | null = null;
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('.pace-open')) {
+    btn.onclick = () => {
+      paceSource = btn;
+      btn.closest('.modal-backdrop')!.classList.add('hidden');
+      paceModal.classList.remove('hidden');
+      uiNav.syncFocus(document.getElementById('btn-close-pace'));
+      void showPace(game.ai);
+    };
+  }
+  document.getElementById('btn-close-pace')!.onclick = () => {
+    stopPace();
+    paceModal.classList.add('hidden');
+    paceSource?.closest('.modal-backdrop')?.classList.remove('hidden');
+    uiNav.syncFocus(paceSource);
+  };
   document.getElementById('btn-close-shrine')!.onclick = () => {
     closeAllModals();
     game.setPaused(false);
@@ -1595,14 +1741,17 @@ async function bootstrap() {
   };
   btnPauseDream.onclick = async () => {
     btnPauseDream.disabled = true;
-    btnPauseDream.textContent = '꿈속 복습 중...';
+    const label = btnPauseDream.querySelector('span')!.firstChild!;
+    const busy = document.createTextNode('꿈속 복습 중…');
+    label.replaceWith(busy);
     lastDreamReport = await game.ai.runDreamTraining(55);
     btnPauseDream.disabled = false;
-    btnPauseDream.textContent = '즉시 꿈속 복습 (Dream)';
+    busy.replaceWith(label);
+    btnPauseDream.querySelector('small')!.textContent = dreamMessage(lastDreamReport);
     game.audio.playDropletNote(3, 0.9);
     showToast(
-      '꿈속 복습 완료',
-      `잠재 오차 ${lastDreamReport.beforeVal.latentMse.toFixed(3)} → ${lastDreamReport.afterVal.latentMse.toFixed(3)}`,
+      '꿈속 복습 결과',
+      dreamMessage(lastDreamReport),
       '#80ffdb',
       2400
     );
@@ -1627,6 +1776,12 @@ async function bootstrap() {
     game.exitToMainMenu();
   };
 
+  // Reveal the new fields below the fold on short landscape screens.
+  trialFailModal.querySelectorAll('details').forEach(detail => {
+    detail.addEventListener('toggle', () => {
+      if (detail.open) detail.scrollIntoView({ block: 'nearest' });
+    });
+  });
   // Endless Run Result Overlay Buttons
   document.getElementById('btn-trial-drill')!.onclick = () => {
     closeAllModals();
@@ -1638,7 +1793,12 @@ async function bootstrap() {
     closeAllModals();
     game.startGraduationTrial(base, 'standard', false, { endless: true, boardKey });
   };
-  document.getElementById('btn-trial-retry-daily')!.onclick = () => {
+  document.getElementById('btn-trial-other-course')!.onclick = () => {
+    if (game.trialBoardKey.startsWith('daily:')) {
+      closeAllModals();
+      game.startGraduationTrial(undefined, 'standard', false, { endless: true, boardKey: 'endless' });
+      return;
+    }
     const daily = getDailyBoardInfo();
     closeAllModals();
     game.startGraduationTrial(daily.seed, 'standard', false, { endless: true, boardKey: daily.boardKey });
@@ -1688,7 +1848,12 @@ async function bootstrap() {
     const buf = await file.arrayBuffer();
     const res = await game.ai.importBrainBytes(new Uint8Array(buf));
     if (!res.ok) {
-      showToast('AI(.brain) 불러오기 실패', res.error, '#ff7a90', 3400);
+      if (brainImportContext === 'title') {
+        titleImported.textContent = '불러오지 못했어요. .brain 파일을 확인하세요.';
+        titleImported.classList.remove('hidden');
+      } else {
+        showToast('훈련 불러오기 실패', res.error, '#ff7a90', 3400);
+      }
       return;
     }
     showToast(
@@ -1699,8 +1864,8 @@ async function bootstrap() {
     );
     if (brainImportContext === 'title') {
       game.keepImportedBrainOnNewGame = true;
-      titleContinueMeta.textContent = `불러온 AI: ${res.meta?.seedLabel ?? file.name} (${res.meta?.metrics.trainSteps ?? 0} 스텝)`;
-      titleContinueMeta.classList.remove('hidden');
+      titleImported.textContent = `${res.meta?.seedLabel ?? file.name} · 훈련을 불러왔어요`;
+      titleImported.classList.remove('hidden');
     } else if (brainImportContext === 'compare') {
       closeAllModals();
       game.startGraduationTrial(lastTrialSeedForCompare ?? undefined, game.trialDifficulty, false);
@@ -1723,7 +1888,13 @@ async function bootstrap() {
       return;
     }
   });
+  routeButton.onclick = () => {
+    if (!game.followSuggestedDestination()) { openPauseOverlay(); return; }
+    closeAllModals();
+    game.setPaused(false);
+  };
   document.getElementById('btn-resume')!.onclick = () => {
+    void mobileView.enter();
     closeAllModals();
     game.setPaused(false);
   };
@@ -1756,7 +1927,7 @@ async function bootstrap() {
   };
 
   // Shrine Tabs
-  document.querySelectorAll<HTMLButtonElement>('#shrine-modal .tab-btn').forEach((btn) => {
+  document.querySelectorAll<HTMLButtonElement>('#shrine-modal [data-tab]').forEach((btn) => {
     btn.onclick = () => {
       activeShrineTab = btn.dataset.tab ?? 'mirror';
       renderShrineTab(game.save);
@@ -1884,6 +2055,7 @@ async function bootstrap() {
   touchStickZone.addEventListener('pointercancel', endStickIfMatches);
 
   // Thumb-Arc Multi-Touch Action Pads (Non-focusable div[role=button], independent pointerId capture!)
+  const resetPads: (() => void)[] = [];
   document.querySelectorAll<HTMLElement>('[data-touch]').forEach((btn) => {
     const act = btn.dataset.touch!;
     const activeIds = new Set<number>();
@@ -1893,6 +2065,10 @@ async function bootstrap() {
       btn.classList.toggle('pressed', down);
       game.input.setTouchButton(act, down);
     };
+    resetPads.push(() => {
+      activeIds.clear();
+      syncBtn();
+    });
 
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -1918,6 +2094,12 @@ async function bootstrap() {
     btn.addEventListener('lostpointercapture', releaseBtn);
   });
 
+  window.addEventListener('seed-orientation-change', () => {
+    resetStick();
+    resetPads.forEach((reset) => reset());
+    game.setOrientationBlocked(mobileView.blocked());
+  });
+  game.setOrientationBlocked(mobileView.blocked());
   window.addEventListener('blur', () => resetStick());
 
   // If URL opens directly into ?mode=gym, hide title overlay cleanly

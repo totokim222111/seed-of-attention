@@ -606,6 +606,8 @@ export const WORLD_V2_ROOMS: RoomDefV2[] = [
     bgKey: 'bg_v2_mire',
     bgm: 'act2_3',
     waterY: 710,
+    // Return current under the opening. A jump starts a guided lift from either landing.
+    updrafts: [{ x: 218, y: 44, w: 180, h: 588, power: 2620 }],
     openTop: true,
     platforms: [
       { x: 0, y: 0, w: 180, h: 44, kind: 'solid', surface: 'scale' },
@@ -621,7 +623,7 @@ export const WORLD_V2_ROOMS: RoomDefV2[] = [
     ],
     opportunities: [],
     portals: [
-      { id: 'pt_sunken_to_pond', x: 190, y: 0, w: 220, h: 52, targetRoomId: 'm1_pond', targetX: 1140, targetY: 540, dir: 'up', label: '태초의 연못' },
+      { id: 'pt_sunken_to_pond', x: 190, y: 0, w: 220, h: 52, targetRoomId: 'm1_pond', targetX: 1300, targetY: 548, dir: 'up', label: '태초의 연못' },
     ],
   }),
 

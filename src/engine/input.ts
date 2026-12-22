@@ -174,6 +174,13 @@ export class InputManagerV2 {
     this.edgeReleased.add(e.code);
   };
 
+  public resetForRotation(): void {
+    this.onBlur();
+    this.touchEdgePressed.clear();
+    this.touchEdgeReleased.clear();
+    this.prevTouchButtons.clear();
+  }
+
   private onBlur = (): void => {
     this.flushForModal();
     this.touchButtons.clear();
