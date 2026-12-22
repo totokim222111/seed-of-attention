@@ -1,0 +1,89 @@
+#turn-phone[hidden],
+#enter-landscape[hidden],
+#pond-return.hidden {
+  display: none !important;
+}
+#turn-phone {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 18px;
+  padding: 24px;
+  text-align: center;
+  background:
+    linear-gradient(180deg, #03121d80, #03121df5 80%),
+    url('/assets/art/title_v4_cat_keyart.webp') 36% 50% / cover;
+  color: #f4fffd;
+  font-family: var(--font-ui);
+}
+#turn-phone svg {
+  width: 86px;
+  color: #a5fff0;
+  filter: drop-shadow(0 0 9px #83fbe899);
+}
+#turn-phone h2 {
+  font:
+    600 clamp(20px, 6.2vw, 32px) 'Pond',
+    'AppleMyungjo',
+    serif;
+  color: #fff1c6;
+  text-shadow: 0 0 18px #ffe39173;
+}
+#turn-hint {
+  font-size: 15px;
+  line-height: 1.65;
+  max-width: 260px;
+  word-break: keep-all;
+  color: #d9efed;
+}
+#enter-landscape,
+#pond-return {
+  pointer-events: auto;
+  touch-action: manipulation;
+  min-height: 44px;
+  padding: 0 17px;
+  color: #ffedbc;
+  border: 1px solid #d6ba79aa;
+  border-radius: 22px;
+  background: linear-gradient(180deg, #194449f0, #081a26f7);
+  box-shadow:
+    inset 0 0 14px #8dfbe514,
+    0 0 12px #4beaca26;
+  font: 600 15px var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+#pond-return {
+  position: fixed;
+  top: max(6px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+#pond-return svg {
+  width: 18px;
+  color: #a2f3df;
+}
+#pond-return:active,
+#enter-landscape:active {
+  background: #256063;
+}
+@media (max-height: 420px) {
+  #pond-return {
+    min-height: 40px;
+    padding: 0 11px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 600px) {
+  #pond-return {
+    left: 46%;
+  }
+}

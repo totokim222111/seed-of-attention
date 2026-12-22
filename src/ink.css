@@ -1,0 +1,62 @@
+/* The calligraphy is a transparent print. Keep text and use the regular type in high contrast. */
+@media (forced-colors: none) {
+  .ink-title .title-main {
+    position: relative;
+    width: 6.46em;
+    height: 1.34em;
+    background: none;
+    color: transparent;
+    text-shadow: none;
+    filter: drop-shadow(0 .035em .03em rgba(0,22,28,.95))
+      drop-shadow(0 0 .055em rgba(120,255,241,.63))
+      drop-shadow(0 0 .19em rgba(67,255,222,.53));
+  }
+  .ink-title .title-main::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(174deg,#fee4a1 7%,#fffdeb 30%,#effff9 48%,#bdfff5 65%,#63d8d2 87%);
+    -webkit-mask: var(--stamp-title) center / 7.32em auto no-repeat;
+    mask: var(--stamp-title) center / 7.32em auto no-repeat;
+  }
+  .ink-body .ink-word {
+    display: inline-block;
+    position: relative;
+    vertical-align: middle;
+    width: var(--advance);
+    height: 1.28em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-shadow: none;
+    text-indent: -300vw;
+    line-height: 1.28;
+    filter: drop-shadow(0 0 .21em var(--gleam, rgba(74,237,221,.32)));
+  }
+  .ink-body .ink-word::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: currentColor;
+    -webkit-mask: var(--stamp-body) 0 var(--row) / 10.8em var(--ink-height) no-repeat;
+    mask: var(--stamp-body) 0 var(--row) / 10.8em var(--ink-height) no-repeat;
+  }
+  .title-link .ink-word { font-size: 1.14em; }
+  .title-link-primary .ink-word {
+    font-size: 1.18em;
+    --gleam: rgba(255,200,83,.93);
+  }
+  .title-link-primary .ink-word::before { background: linear-gradient(#fffdf4 20%,#fff1bf 55%,#f2bc66); }
+  .title-choice h2 .ink-word, .modal-panel h2 .ink-word { --gleam: rgba(103,255,245,.6); }
+}
+.title-brand::before, .title-brand::after {
+  position: absolute;
+  top: .67em;
+  content: '';
+  width: 1.93em;
+  height: .1em;
+  background: radial-gradient(closest-side, #ffebac 25%, transparent) right / .1em .1em no-repeat,
+    linear-gradient(90deg, transparent,#d9edbe9e 76%,transparent) center / 100% 1px no-repeat;
+}
+.title-brand::before { right: calc(50% + .79em); transform: rotate(4deg); }
+.title-brand::after { left: calc(50% + .79em); transform: scaleX(-1) rotate(4deg); }
+
