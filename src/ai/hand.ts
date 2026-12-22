@@ -104,7 +104,8 @@ export class Watch {
       this.whiff();
       const b = sim.boss;
       this.swung = sim.enemies.some((q) => q.hp > 0 && Math.hypot(q.x - e.x, q.y - e.y) < 260) || (!!b && sim.bossOn && b.hp > 0 && Math.hypot(b.x - e.x, b.y - e.y) < b.rx + 220);
-    } else if (e.t === 'hit' || e.t === 'boss-hit' || e.t === 'clink' || e.t === 'chip') {
+    } else if (e.t === 'hit' || (e.t === 'kill' && e.b) || e.t === 'boss-hit' || e.t === 'clink' || e.t === 'chip') {
+      // The blow that fells a foe is told as a kill instead of a hit. A foe that fell into the dark was not struck.
       if (this.swung) this.add('fight', 0.34);
       this.swung = false;
     }
@@ -164,7 +165,7 @@ export function slipOf(t: Trace, k: GateKind): number {
  * Measured with `npm run check:players`. A gate is many leaps, so 5% is already clumsy.
  */
 const LEAP_MISS = [[0.004, 0], [0.008, 0.14], [0.015, 0.38], [0.025, 0.52], [0.05, 0.66]] as const;
-const FIGHT_MISS = [[0.28, 0], [0.35, 0.16], [0.42, 0.4], [0.5, 0.55], [0.62, 0.66]] as const;
+const FIGHT_MISS = [[0.24, 0], [0.31, 0.16], [0.36, 0.4], [0.44, 0.55], [0.56, 0.66]] as const;
 export const missOf = (t: Trace, k: GateKind) => curve(slipOf(t, k), k === 'fight' ? FIGHT_MISS : LEAP_MISS);
 const share = (n: number, all: number, usual: number) => (n + usual * 150) / (all + 150);
 export const habitsOf = (t: Trace) => ({ still: share(t.still, t.moves, 0.08), jump: share(t.jump, t.moves, 0.22), dash: share(t.dash, t.dashable, 0.08) });
