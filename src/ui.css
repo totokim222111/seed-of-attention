@@ -271,6 +271,13 @@ button.spot:disabled { cursor: default; color: inherit; }
 .keys .btn svg { width: 24px; fill: none; stroke: #f2fffb; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .keys .btn .glyph { width: 20px; stroke-width: 1.8; }
 .keys .btn i { width: 18px; height: 18px; border-radius: 50%; background: #dcfff7; }
+@media (max-height: 480px) {
+  .keys { gap: 6px 18px; margin: 6px 0 10px; font-size: 15px; }
+  .keys .btn { width: 31px; height: 31px; }
+  .keys .btn svg { width: 19px; }
+  .keys .btn .glyph { width: 16px; }
+  .keys .btn i { width: 14px; height: 14px; }
+}
 
 /* ---------------------------------------------------------------- 꿈과 시험 */
 .hud.bare > :is(.petals, .corner, .touch, .place, .boss) { display: none !important; }

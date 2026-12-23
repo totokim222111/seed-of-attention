@@ -506,7 +506,7 @@ export class Shell {
       title: '일시정지', text: this.journey?.place ? this.journey.goal : undefined,
       items: [
         { label: '계속하기', main: true, run: () => panel.close() },
-        ...(this.journey ? [{ label: '지도', run: () => this.map(() => { panel.close(); this.pause(); }) }] : []),
+        ...(this.journey?.place ? [{ label: '지도', run: () => this.map(() => { panel.close(); this.pause(); }) }] : []),
         { label: '설정', run: () => this.settings(() => { panel.close(); this.pause(); }) },
         { label: '제목으로', note: this.journey ? '여정은 마지막 쉼터에 저장되어 있어요' : undefined, run: () => void this.toTitle() },
       ],

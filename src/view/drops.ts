@@ -1,5 +1,6 @@
 import { Container, Sprite } from 'pixi.js';
 import { stamp } from './fx';
+import { raze } from './shaders';
 
 export interface Drop {
   x: number; y: number; g: number; i: number; got: boolean;
@@ -11,7 +12,7 @@ export class Drops {
   list: Drop[] = [];
 
   clear() {
-    for (const k of this.root.removeChildren()) k.destroy({ children: true });
+    for (const k of this.root.removeChildren()) raze(k);
     this.v = [];
     this.list = [];
   }

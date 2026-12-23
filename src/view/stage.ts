@@ -4,7 +4,7 @@ import type { Biome, Level, Pt } from '../core/level';
 import { BASH_R, R, type Actor, type Ev, type Sim } from '../core/sim';
 import { Art, PAL, type Pal } from './art';
 import { Fx, stamp } from './fx';
-import { draftMesh, groundMesh, light, liquidMesh, planeMesh, quad, rayMesh, setQuad, stripMesh } from './shaders';
+import { draftMesh, groundMesh, light, liquidMesh, planeMesh, quad, rayMesh, raze, setQuad, stripMesh } from './shaders';
 import { CatView } from './catView';
 import { Creatures } from './creatures';
 import { Drops } from './drops';
@@ -122,7 +122,8 @@ export class Stage {
   private pickups: { c: Container; id: string; kind: string; y: number }[] = [];
   private shrines: { glow: Sprite; s: Sprite; near: number }[] = [];
   private lotus: { s: Sprite; sq: number; v: number }[] = [];
-  private portals: Sprite[] = [];
+  /** The gates, and how far each is lit. A gate that leads onward stays dark until the wave of the waking forest reaches it. */
+  private gates: { s: Sprite; glow: Sprite; x: number; y: number; dark: boolean; k: number }[] = [];
   private shaftBits: { s: Sprite; ph: number; a: number }[] = [];
   private fgBits: { s: Sprite; x: number; top: boolean; par: number }[] = [];
   private aim = new Graphics();
@@ -159,7 +160,7 @@ export class Stage {
   }
 
   clear() {
-    for (const c of [this.far, this.midLayer, this.shafts, this.back, this.solid, this.things, this.life, this.water, this.tide, this.front, this.over]) for (const k of c.removeChildren()) k.destroy({ children: true });
+    for (const c of [this.far, this.midLayer, this.shafts, this.back, this.solid, this.things, this.life, this.water, this.tide, this.front, this.over]) for (const k of c.removeChildren()) raze(k);
     this.aim = new Graphics();
     this.flora.clear();
     this.drops.clear();
@@ -181,7 +182,7 @@ export class Stage {
     this.pickups = [];
     this.shrines = [];
     this.lotus = [];
-    this.portals = [];
+    this.gates = [];
     this.shaftBits = [];
     this.fgBits = [];
     this.cats = [];
@@ -276,6 +277,11 @@ export class Stage {
   awaken(x: number, y: number) {
     this.wake = { x, y, r: 0, on: true, k: 1 };
   }
+  /** True where the forest is awake already. */
+  awake(x: number, y: number) {
+    const w = this.wake;
+    return w.on && Math.hypot(x - w.x, y - w.y) < w.r;
+  }
   get waking() {
     return this.wake.on && this.wake.r < 9e4;
   }
@@ -283,10 +289,10 @@ export class Stage {
   /** The same place with everything that lives in it back where it started. */
   renew(sim: Sim) {
     this.creatures.clear();
-    for (const k of this.life.removeChildren()) k.destroy({ children: true });
+    for (const k of this.life.removeChildren()) raze(k);
     for (const k of this.over.removeChildren()) {
       if (k === this.aim || this.isBeam(k)) this.over.addChild(k);
-      else k.destroy({ children: true });
+      else raze(k);
     }
     this.cats = [];
     this.creatures.load(sim);
@@ -310,7 +316,7 @@ export class Stage {
     const old = this.cats[i],
       v = new CatView(true, this);
     this.life.removeChild(old.root);
-    old.root.destroy({ children: true });
+    raze(old.root);
     this.life.addChild(v.root);
     this.cats[i] = v;
   }
@@ -435,9 +441,9 @@ export class Stage {
       const h = Math.min(330, p.h + 30);
       s.scale.set(h / Math.max(1, s.texture.height));
       s.position.set(p.x + p.w / 2, p.y + p.h + 8);
-      this.glowAt(things, s.x, s.y - h * 0.46, h * 0.62, pal.glow, 0.6);
+      const glow = this.glowAt(things, s.x, s.y - h * 0.46, h * 0.62, pal.glow, 0.6);
       things.addChild(s);
-      this.portals.push(s);
+      this.gates.push({ s, glow, x: p.x + p.w / 2, y: p.y + p.h / 2, dark: p.at === 'start' && !!L.boss, k: -1 });
     }
     for (const d of L.doors) {
       const s = this.put(art.piece('props_b', d.rule === 'crack' ? 1 : d.rule === 'boss' ? 2 : 0), 1);
@@ -796,6 +802,18 @@ export class Stage {
         if (gone && back > 0) v.s.y = 0;
       } else if (p.kind === 'branch') v.c.rotation = Math.sin(t * 0.8 + p.x) * 0.006;
     });
+    for (const q of this.gates) {
+      const open = !q.dark || this.awake(q.x, q.y);
+      if (open && q.dark && q.k === 0) {
+        this.fx.burst('petal', q.x, q.y, 14, 170, { drag: 1.6, g: -20, vr: 3, life: 1.8, s0: 0.55, s1: 0.1, tint: this.pal.spark });
+        this.fx.put('ring', q.x, q.y, { s0: 0.4, s1: 2.6, life: 0.9, a: 0.6, tint: this.pal.spark });
+      }
+      q.k = q.k < 0 ? +open : open ? Math.min(1, q.k + g * 0.9) : 0;
+      const e = q.k * q.k * (3 - 2 * q.k);
+      q.glow.alpha = 0.07 + e * (0.6 + Math.sin(t * 1.3 + q.x) * 0.06);
+      const v = Math.round(255 * (0.46 + 0.54 * e));
+      q.s.tint = (v << 16) | (v << 8) | Math.min(255, Math.round(v * (1.12 - 0.12 * e)));
+    }
     this.lotus.forEach((l) => {
       l.v += (-l.sq * 260 - l.v * 11) * g;
       l.sq += l.v * g;

@@ -28,6 +28,7 @@ export class CatView {
     this.flash.alpha = 0;
     this.trail.blendMode = 'add';
     this.root.addChild(this.trail, this.sprite, this.flash);
+    this.root.once('destroyed', () => t.destroy(true));
   }
   /** The ribbon behind the cat turns to gold for a moment. */
   gild(t: number) {

@@ -1,4 +1,4 @@
-import { BufferImageSource, Geometry, GlProgram, Mesh, Shader, Texture, UniformGroup, type TextureSource } from 'pixi.js';
+import { BufferImageSource, type Container, Geometry, GlProgram, Mesh, Shader, Texture, UniformGroup, type TextureSource } from 'pixi.js';
 import type { Level } from '../core/level';
 import type { Pal } from './art';
 
@@ -252,6 +252,18 @@ export function setQuad(g: Geometry, x0: number, y0: number, x1: number, y1: num
     q.update();
   }
 }
+/** Takes something away for good. Pixi keeps the shape of a mesh, although it was made for that mesh alone, unless it is told. */
+export function raze(c: Container) {
+  // Two meshes may wear the same shape, a body and the glow over it.
+  const shapes = new Set<Geometry>();
+  const walk = (k: Container) => {
+    if (k instanceof Mesh) shapes.add(k.geometry);
+    for (const q of k.children) walk(q);
+  };
+  walk(c);
+  c.destroy({ children: true });
+  for (const g of shapes) g.destroy(true);
+}
 export const bend = (v: number) => new UniformGroup({ uBend: { value: v, type: 'f32' } });
 export const vec = (v: number[]) => ({ value: new Float32Array(v), type: (v.length === 2 ? 'vec2<f32>' : v.length === 3 ? 'vec3<f32>' : 'vec4<f32>') as 'vec3<f32>' });
 export const num = (value: number) => ({ value, type: 'f32' as const });
@@ -287,14 +299,17 @@ function fieldTexture(L: Level): TextureSource {
 }
 
 export function groundMesh(L: Level, tex: Texture, pal: Pal) {
+  const field = fieldTexture(L);
   const shader = new Shader({
     glProgram: prog('ground', GROUND),
     resources: {
-      light, bend: bend(0), uSdf: fieldTexture(L), uTex: tex.source,
+      light, bend: bend(0), uSdf: field, uTex: tex.source,
       ground: { uGrid: vec([L.sdf.cols, L.sdf.rows]), uRim: vec(pal.rim), uDeep: vec(pal.deep), uSky: vec(pal.sky), uTrunk: vec(pal.trunk), uTile: num(620), uWater: num(pal.mist || !L.water.length ? 1e6 : L.water[0].y), uSunk: vec(pal.liquid[2].map((v, i) => v * 0.7 + pal.liquid[1][i] * 0.12)) },
     },
   });
-  return new Mesh({ geometry: quad(-400, -400, L.w + 400, L.h + 400), shader });
+  const mesh = new Mesh({ geometry: quad(-400, -400, L.w + 400, L.h + 400), shader });
+  mesh.once('destroyed', () => field.destroy());
+  return mesh;
 }
 
 export function stripMesh(geometry: Geometry, tex: Texture, tone: number[]) {

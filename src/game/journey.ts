@@ -111,6 +111,9 @@ export class Journey implements Scene {
     writeSave(save);
     const sim = this.wake(L, at);
     const a = sim.actors[0];
+    // Nothing of a fight or a farewell in the last place follows the cat into this one.
+    this.bossT = 0;
+    c.stage.focus = null;
     c.stage.load(sim);
     c.stage.grow(new Set(save.trail[id] ?? []), !!sim.boss && sim.boss.hp <= 0);
     if (sim.boss && sim.boss.hp <= 0) c.stage.creatures.bossGone = 1;
@@ -442,8 +445,8 @@ export class Journey implements Scene {
     }
     // -- doors to other places
     for (const p of L.portals) {
-      // The way onward opens only after the guardian. Its door stands close behind the arena.
-      if (p.at === 'start' && sim.boss && sim.boss.hp > 0) continue;
+      // The way onward opens with the forest: when the wave of light has reached the gate and the eye is back on the cat.
+      if (p.at === 'start' && sim.boss && (c.stage.focus || !c.stage.awake(p.x + p.w / 2, p.y + p.h / 2))) continue;
       if (a.x > p.x && a.x < p.x + p.w && a.y > p.y && a.y < p.y + p.h) {
         void this.travel(p.to, p.at, L.id);
         return;

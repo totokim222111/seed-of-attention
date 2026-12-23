@@ -1,4 +1,5 @@
 import type { Level } from '../core/level';
+import { clamp } from '../core/math';
 import { REGIONS } from '../data/regions';
 import { PAL } from '../view/art';
 import { CELL, cellOf } from '../view/flora';
@@ -224,7 +225,7 @@ export function atlas(a: Atlas, id: string): Page {
     const ys = L.path.map((p) => p[1]);
     const top = Math.max(-60, Math.min(...ys) - 330),
       low = Math.min(L.h + 40, Math.max(...ys) + 250);
-    const k = Math.min(0.32, (H - 34) / (low - top));
+    const k = clamp((H - 34) / (low - top), 0.02, 0.32);
     const w = Math.round(L.w * k),
       h = Math.round((low - top) * k);
     sheet.style.width = w + 'px';

@@ -3,6 +3,7 @@ import { clamp, Rng } from '../core/math';
 import type { Biome, Level, Pt } from '../core/level';
 import type { Pal } from './art';
 import { stamp } from './fx';
+import { raze } from './shaders';
 
 type Line = { p: Pt; n: Pt }[];
 interface Flower {
@@ -33,7 +34,7 @@ export class Flora {
   private pal!: Pal;
 
   clear() {
-    for (const k of this.root.removeChildren()) k.destroy({ children: true });
+    for (const k of this.root.removeChildren()) raze(k);
     this.all = [];
   }
   load(L: Level, tops: Line[], pal: Pal, known: Set<number>, awake: boolean) {
