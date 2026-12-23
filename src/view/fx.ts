@@ -193,7 +193,7 @@ function bake() {
 }
 
 interface Bit {
-  s: Sprite; on: boolean; vx: number; vy: number; g: number; drag: number; t: number; life: number; a: number; s0: number; s1: number; vr: number; aim: boolean; ease: number; sway: number; sx: number;
+  s: Sprite; on: boolean; vx: number; vy: number; g: number; drag: number; t: number; life: number; a: number; s0: number; s1: number; vr: number; aim: boolean; ease: number; sway: number; sx: number; turn: number;
 }
 export interface BitOpt {
   vx?: number; vy?: number; g?: number; drag?: number; life?: number; a?: number; s0?: number; s1?: number; rot?: number; vr?: number; aim?: boolean; tint?: number; ease?: number; sway?: number; flat?: number; add?: boolean; wait?: number;
@@ -215,7 +215,7 @@ export class Fx {
     s.anchor.set(0.5);
     s.visible = false;
     parent.addChild(s);
-    return { s, on: false, vx: 0, vy: 0, g: 0, drag: 0, t: 0, life: 1, a: 1, s0: 1, s1: 1, vr: 0, aim: false, ease: 1, sway: 0, sx: 1 };
+    return { s, on: false, vx: 0, vy: 0, g: 0, drag: 0, t: 0, life: 1, a: 1, s0: 1, s1: 1, vr: 0, aim: false, ease: 1, sway: 0, sx: 1, turn: 0 };
   }
   put(kind: Stamp, x: number, y: number, o: BitOpt = {}) {
     const mix = o.add === false;
@@ -239,6 +239,8 @@ export class Fx {
     b.s1 = o.s1 ?? b.s0;
     b.vr = o.vr ?? 0;
     b.aim = o.aim ?? false;
+    // A drop is painted hanging, so its round end has to lead the way.
+    b.turn = kind === 'drop' ? -Math.PI / 2 : 0;
     b.ease = o.ease ?? 1;
     b.sway = o.sway ?? 0;
     b.sx = o.flat ?? 1;
@@ -263,7 +265,7 @@ export class Fx {
         b.vy = b.vy * k + b.g * dt;
         b.s.x += (b.vx + (b.sway ? Math.sin(b.t * 2.6 + b.life * 9) * b.sway : 0)) * dt;
         b.s.y += b.vy * dt;
-        if (b.aim) b.s.rotation = Math.atan2(b.vy, b.vx);
+        if (b.aim) b.s.rotation = Math.atan2(b.vy, b.vx) + b.turn;
         else b.s.rotation += b.vr * dt;
         const e = 1 - Math.pow(1 - u, 2.2);
         const z = b.s0 + (b.s1 - b.s0) * e;

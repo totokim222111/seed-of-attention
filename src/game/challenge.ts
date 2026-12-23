@@ -126,7 +126,7 @@ export class Challenge implements Scene {
     };
     this.lines = new Futures(c.stage);
     c.hud.show(true);
-    c.hud.prepareMap(sim.L);
+    c.hud.thread.hide();
     this.box.hidden = false;
     this.box.className = 'exam';
     this.t = 0;
@@ -154,7 +154,7 @@ export class Challenge implements Scene {
     c.snd.play('boss', 0.6);
     this.mode = 'boss';
     await veil(false, 500);
-    if (!this.gone) c.hud.region(BOSS_NAME[boss], '', true);
+    if (!this.gone) c.hud.region(BOSS_NAME[boss], '', true, true);
   }
 
   update(dt: number) {
@@ -210,7 +210,7 @@ export class Challenge implements Scene {
           this.mode = 'busy';
           void this.fork();
         }
-      } else c.hud.bossBar(BOSS_NAME[b.k], b.hp / b.maxHp, b.open ? '빈틈' : '', b.open);
+      } else if (b.st) c.hud.bossBar(BOSS_NAME[b.k], b.hp / b.maxHp, b.open && b.hp > 0 ? '빈틈' : '', !!b.open);
     }
     const p = this.run.posed[0];
     c.stage.follow(sim, p.x, p.y, dt);
@@ -218,7 +218,7 @@ export class Challenge implements Scene {
     c.feel.motion(sim, dt * slow);
     this.lines?.frame(this.cat, dt, live);
     c.hud.life(a.hp, a.maxHp, a.breath);
-    c.hud.frame(dt, sim);
+    c.hud.frame(dt, c.stage.lowness(sim.actors[0].y));
     c.hud.ask(live ? (this.speed > 1 ? '천천히 보기' : '빨리 보기') : null, c.stage.cam.w - 92, c.stage.cam.h - 22);
   }
   private end(where: string) {

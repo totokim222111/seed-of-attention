@@ -93,15 +93,16 @@
         <button type="button">건너뛰기</button>
       </div>
 
-      <!-- 여행 중 화면: 꽃잎, 작은 지도, 장소 안내. 나머지는 필요할 때만 나온다 -->
+      <!-- 여행 중 화면: 꽃잎, 지나온 길, 장소 안내. 나머지는 필요할 때만 나온다 -->
       <div id="hud" class="hud" hidden>
         <div id="petals" class="petals" role="img" aria-label="꽃잎"></div>
+        <div id="pips" class="pips" role="img" aria-label="빛씨앗을 찾았습니다" hidden></div>
         <div class="corner">
-          <canvas id="minimap" width="300" height="168" aria-hidden="true"></canvas>
-          <div class="corner-buttons">
-            <button id="btn-map" type="button" aria-label="지도"><svg viewBox="0 0 24 24"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4Z"/></svg></button>
-            <button id="btn-pause" type="button" aria-label="멈춤"><svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg></button>
-          </div>
+          <button id="btn-map" type="button" aria-label="지도" title="지도 (M)" hidden>
+            <svg id="thread" viewBox="0 0 200 32" aria-hidden="true"></svg>
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.6 6.7 9 4.3l6 2.4 5.4-2.4v13L15 19.7l-6-2.4-5.4 2.4ZM9 4.3v13M15 6.7v13"/></svg>
+          </button>
+          <button id="btn-pause" type="button" aria-label="멈춤" title="멈춤 (Esc)"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg></button>
         </div>
         <div id="hints" class="hints" aria-live="polite"></div>
         <div id="prompt" class="prompt" hidden></div>

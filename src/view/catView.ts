@@ -36,8 +36,10 @@ export class CatView {
   hitFlash(a = 1) {
     this.flash.alpha = a;
   }
-  frame(a: Actor, p: { x: number; y: number }, g: number, dt: number) {
+  frame(a: Actor, p: { x: number; y: number }, g: number, dt: number, lamp: { x: number; y: number } | null = null) {
     const shown = { ...a, x: p.x, y: p.y };
+    this.rig.lamp(lamp && !this.spirit ? lamp.x - p.x : 0, lamp && !this.spirit ? lamp.y - p.y : 0, !!lamp && !this.spirit, dt);
+    this.rig.sky = this.stage.pal.sky;
     this.rig.update(shown, Math.max(1e-4, g || (a.bashT >= 0 ? dt : 0)));
     this.rig.draw(shown);
     this.source.update();

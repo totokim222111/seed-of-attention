@@ -1,4 +1,5 @@
 import type { Biome } from '../core/level';
+import type { Boss } from '../core/boss';
 import type { Ev, Sim } from '../core/sim';
 import type { CatView } from '../view/catView';
 import { GOLD, HURT, MINE } from '../view/creatures';
@@ -17,7 +18,11 @@ export class Feel {
   private stepD = 0;
   private bellN = 0;
   quiet = false;
-  constructor(readonly stage: Stage, readonly snd: Sound) {}
+  /** What the hands feel of a blow: the heavy motor, the light motor, milliseconds. */
+  hands: (low: number, high: number, ms: number) => void = () => {};
+  constructor(readonly stage: Stage, readonly snd: Sound) {
+    stage.creatures.onArrive = (b) => this.arrive(b);
+  }
   hold(t: number) {
     this.stop = Math.max(this.stop, t);
   }
@@ -84,7 +89,10 @@ export class Feel {
         const k = Math.min(1, v / 860);
         fx.burst('smoke', e.x, e.y - 3, Math.round(4 + k * 6), 90 + k * 90, { add: false, from: -Math.PI / 2, spread: 3, drag: 5, life: 0.45, s0: 0.1, s1: 0.32, a: 0.4 * k, tint: 0xd5ece4 });
         snd.fxPlay('land_soft', 0.34 * k * soft, 1.1);
-        if (main && k > 0.9) stage.kick(0, 5);
+        if (main && k > 0.9) {
+          stage.kick(0, 5);
+          this.hands(0.3, 0, 70);
+        }
         break;
       }
       case 'dash':
@@ -94,6 +102,7 @@ export class Feel {
         if (main) {
           stage.kick((e.a ?? 1) * 10, 0);
           stage.zoomPulse = 0.014;
+          this.hands(0, 0.3, 60);
         }
         break;
       case 'swing': {
@@ -126,6 +135,7 @@ export class Feel {
         if (main) {
           this.hold(0.045);
           stage.shake(4, 0.12);
+          this.hands(0.1, 0.5, 60);
         }
         break;
       case 'heal':
@@ -146,7 +156,7 @@ export class Feel {
           snd.thump(210, 50, 0.22, 0.65);
           snd.tone(900, 0.02);
           setTimeout(() => snd.tone(18000, 0.35), 240);
-          navigator.vibrate?.(35);
+          this.hands(0.7, 0.9, 180);
         }
         break;
       case 'dead':
@@ -157,6 +167,7 @@ export class Feel {
           this.hold(0.14);
           this.drag(0.25, 0.7);
           stage.shake(10, 0.3);
+          this.hands(0.9, 0.5, 320);
           snd.thump(120, 30, 0.6, 0.7);
           [6, 4, 2, 0].forEach((n, i) => snd.note(n, 0.12, 1.2, 0.12 + i * 0.13));
         }
@@ -183,12 +194,13 @@ export class Feel {
           snd.fxPlay('bash_charge', 0.5, 1.1);
           snd.tone(700, 0.04);
           stage.zoomPulse = 0.05;
+          this.hands(0, 0.2, 60);
         }
         fx.put('ring', e.x, e.y, { s0: 2, s1: 0.5, life: 0.2, tint: GOLD });
         break;
       case 'bash': {
         const ang = Math.atan2(e.b ?? 0, e.a ?? 0);
-        fx.put('ring', e.x, e.y, { s0: 0.3, s1: 2, life: 0.36, tint: GOLD });
+        fx.put('ring', e.x, e.y, { s0: 0.3, s1: 1.3, life: 0.26, tint: GOLD });
         fx.put('star', e.x, e.y, { s0: 1.4, s1: 0.2, life: 0.22, vr: 3, tint: 0xfff4cc });
         fx.burst('spark', e.x, e.y, 16, 560, { from: ang + Math.PI, spread: 1.3, aim: true, life: 0.34, s0: 0.9, s1: 0.2, tint: GOLD });
         snd.fxPlay('bash_launch', 0.62 * soft, 1.05);
@@ -198,6 +210,8 @@ export class Feel {
           this.hold(0.05);
           stage.shake(5, 0.16);
           stage.kick((e.a ?? 0) * -14, (e.b ?? 0) * -14);
+          stage.bendAt(e.x, e.y, 300, 0.012, 0.42, GOLD);
+          this.hands(0.25, 0.6, 110);
         }
         break;
       }
@@ -232,7 +246,11 @@ export class Feel {
         fx.put('star', e.x, e.y, { s0: 2.4, s1: 0.3, life: 0.26, tint: 0xfff2d0 });
         snd.fxPlay('slam_boom', e.b === 2 ? 0.95 : 0.6, 1);
         stage.shake(e.b === 2 ? 15 : 8, 0.42);
-        if (e.b === 2) this.hold(0.08);
+        if (e.b === 2) {
+          this.hold(0.08);
+          stage.bendAt(e.x, e.y, 520, 0.015, 0.55, 0xd8c8a0);
+          this.hands(0.8, 0.4, 220);
+        }
         break;
       case 'slam':
         fx.put('ring', e.x, e.y, { s0: 0.5, s1: 3.2, life: 0.4, flat: 3, tint: 0xffd6c8 });
@@ -240,6 +258,10 @@ export class Feel {
         snd.fxPlay('slam_boom', e.a ? 0.95 : 0.5, 0.9);
         snd.thump(110, 32, 0.32, 0.7);
         stage.shake(e.a ? 13 : 5, 0.36);
+        if (e.a) {
+          stage.bendAt(e.x, e.y, 460, 0.013, 0.5, 0xc89a8c);
+          this.hands(0.6, 0.2, 180);
+        }
         break;
       case 'spit':
         fx.burst('dot', e.x, e.y, 6, 180, { life: 0.3, s0: 0.4, tint: 0xd4ff7a });
@@ -255,6 +277,7 @@ export class Feel {
       case 'rise':
         snd.fxPlay('slam_boom', 0.9, 0.7, 0, 0.5);
         stage.shake(10, 0.9);
+        this.hands(0.5, 0.2, 500);
         break;
       case 'rise-end':
         [4, 7, 9, 12].forEach((n, i) => snd.note(n, 0.16, 1.6, i * 0.12));
@@ -264,8 +287,14 @@ export class Feel {
         snd.air(180, 420, 0.4, 0.2, 0.7);
         break;
       case 'boss-start':
-        snd.fxPlay('slam_boom', 0.8, 0.7, 0, 0.6);
+        // The roar. It bends the air in front of the guardian and pushes the frame back.
+        stage.bendAt(e.x, e.y, 760, 0.016, 0.75, 0x6c8a86);
+        this.hands(0.6, 0.3, 420);
+        snd.fxPlay('slam_boom', 0.6, 0.55, 0, 0.6);
+        snd.air(520, 110, 0.7, 0.5, 0.9);
+        snd.thump(92, 38, 0.6, 0.6);
         stage.shake(9, 0.6);
+        stage.zoomPulse = -0.02;
         break;
       case 'boss-charge':
       case 'boss-leap':
@@ -290,20 +319,22 @@ export class Feel {
         snd.fxPlay('shell_crack', 0.8, 1.2);
         break;
       case 'phase':
-        fx.put('ring', e.x, e.y, { s0: 0.6, s1: 6, life: 0.8, tint: HURT });
-        fx.put('glow', e.x, e.y, { s0: 6, s1: 10, life: 0.6, tint: 0xffc0c8 });
+        fx.put('glow', e.x, e.y, { s0: 6, s1: 10, life: 0.6, a: 0.6, tint: 0xffc0c8 });
         snd.fxPlay('slam_boom', 0.9, 0.6, 0, 0.7);
         stage.shake(14, 0.7);
         this.drag(0.4, 0.4);
+        stage.bendAt(e.x, e.y, 900, 0.02, 0.9, HURT);
+        this.hands(0.8, 0.5, 380);
         break;
       case 'signal':
         fx.put('star', e.x, e.y, { s0: 3, s1: 0.4, life: 0.4, tint: GOLD });
-        fx.put('ring', e.x, e.y, { s0: 0.4, s1: 3.6, life: 0.5, tint: GOLD });
         fx.burst('spark', e.x, e.y, 22, 700, { aim: true, life: 0.4, s0: 1, tint: GOLD });
         snd.fxPlay('bash_launch', 0.8, 0.8);
         [5, 8, 10].forEach((n, i) => snd.note(n, 0.18, 1.2, i * 0.05));
         this.hold(0.12);
         stage.shake(12, 0.36);
+        stage.bendAt(e.x, e.y, 560, 0.018, 0.6, GOLD);
+        this.hands(0.7, 0.9, 260);
         break;
       case 'boss-open':
         fx.put('ring', e.x, e.y, { s0: 4, s1: 0.6, life: 0.4, tint: GOLD });
@@ -313,8 +344,11 @@ export class Feel {
         this.hold(0.32);
         this.drag(0.2, 1.4);
         stage.shake(20, 1.1);
-        fx.put('star', e.x, e.y, { s0: 6, s1: 0.6, life: 0.7, tint: 0xffffff });
-        for (let i = 0; i < 4; i++) fx.put('ring', e.x, e.y, { s0: 0.6, s1: 5 + i * 2, life: 1.1, wait: i * 0.16, tint: i % 2 ? GOLD : 0xffffff });
+        this.hands(1, 1, 700);
+        stage.bendAt(e.x, e.y, 1500, 0.012, 1.7, GOLD, 0.3);
+        stage.bendAt(e.x, e.y, 1200, 0.03, 1.2, 0xfff4dc);
+        fx.put('star', e.x, e.y, { s0: 3, s1: 0.4, life: 0.5, tint: 0xffffff });
+        fx.put('glow', e.x, e.y, { s0: 4, s1: 9, life: 0.9, a: 0.5, tint: stage.pal.glow });
         fx.burst('spark', e.x, e.y, 40, 900, { aim: true, life: 0.8, s0: 1.3, s1: 0.2, tint: 0xfff2cc });
         snd.fxPlay('slam_boom', 1, 0.62, 0, 0.8);
         snd.fxPlay('shell_crack', 0.9, 0.7);
@@ -332,6 +366,57 @@ export class Feel {
       case 'foresee-hit':
         snd.fxPlay('metal_deflect', 0.4, 0.6);
         break;
+    }
+  }
+
+  /** The instant a guardian touches the place it guards. */
+  private arrive(b: Boss) {
+    const { stage, snd } = this;
+    const { fx } = stage;
+    const floor = stage.L.boss!.floor;
+    if (b.k === 'husk') {
+      for (let i = 0; i < 26; i++) {
+        const d = i % 2 ? 1 : -1;
+        fx.put('smoke', b.x + d * (40 + Math.random() * 70), floor - 8, { add: false, vx: d * (120 + Math.random() * 520), vy: -20 - Math.random() * 190, drag: 2.6, life: 1.1, s0: 0.4, s1: 1.5, a: 0.46, tint: 0xc3cec6 });
+        if (i < 14) fx.put('shard', b.x + (Math.random() - 0.5) * 200, floor - 10, { add: false, vx: (Math.random() - 0.5) * 620, vy: -240 - Math.random() * 460, g: 1100, vr: 8, life: 1.1, s0: 0.62, s1: 0.3, tint: 0x9aa79e });
+      }
+      fx.put('ring', b.x, floor, { s0: 0.6, s1: 3.6, life: 0.42, a: 0.5, flat: 3, tint: 0xffe8d8 });
+      snd.fxPlay('slam_boom', 1, 0.78, 0, 0.5);
+      snd.thump(120, 28, 0.5, 0.9);
+      stage.shake(17, 0.5);
+      stage.kick(0, 16);
+      stage.bendAt(b.x, floor, 620, 0.02, 0.6);
+      this.hold(0.07);
+    } else if (b.k === 'leviathan') {
+      const y = floor + 60;
+      for (let i = 0; i < 34; i++) fx.put('drop', b.x + (Math.random() - 0.5) * 190, y, { vx: (Math.random() - 0.5) * 560, vy: -420 - Math.random() * 760, g: 1300, aim: true, life: 1.3, s0: 0.66, s1: 0.24, a: 0.95, tint: 0xd2fbff });
+      for (let i = 0; i < 12; i++) fx.put('smoke', b.x + (Math.random() - 0.5) * 260, y - 10, { add: false, vx: (Math.random() - 0.5) * 300, vy: -80 - Math.random() * 260, drag: 2, life: 1.2, s0: 0.5, s1: 1.7, a: 0.34, tint: 0xd4f6f8 });
+      stage.ripple(b.x - 60, 52);
+      stage.ripple(b.x + 60, 44);
+      snd.fxPlay('step_water', 1, 0.36, 0, 0.6);
+      snd.thump(130, 40, 0.5, 0.8);
+      stage.shake(12, 0.5);
+      stage.bendAt(b.x, floor, 560, 0.016, 0.6);
+    } else if (b.k === 'archon') {
+      fx.burst('leaf', b.x, b.y, 26, 460, { add: false, g: 160, drag: 1.6, vr: 6, life: 1.6, s0: 0.6, s1: 0.3, tint: 0xb9c25c });
+      snd.air(260, 900, 0.5, 0.5, 0.7);
+      snd.thump(140, 50, 0.3, 0.5);
+      stage.shake(8, 0.4);
+      stage.bendAt(b.x, b.y, 620, 0.016, 0.6);
+    } else if (b.k === 'heart') {
+      fx.put('glow', b.x, b.y, { s0: 5, s1: 11, life: 0.7, tint: 0xff9a50 });
+      fx.burst('spark', b.x, b.y, 30, 640, { aim: true, life: 0.6, s0: 1, s1: 0.2, tint: 0xffc070 });
+      snd.thump(84, 34, 0.7, 1);
+      snd.fxPlay('slam_boom', 0.8, 0.6, 0, 0.6);
+      stage.shake(13, 0.5);
+      stage.bendAt(b.x, b.y, 700, 0.02, 0.7);
+      this.hold(0.05);
+    } else {
+      fx.put('star', b.x, b.y, { s0: 5, s1: 0.4, life: 0.6, tint: 0xfff6dc });
+      fx.put('ring', b.x, b.y, { s0: 0.4, s1: 5, life: 0.8, tint: 0xfff0cc });
+      snd.fxPlay('echo_bell', 0.9, 0.5, 0, 0.9);
+      stage.shake(6, 0.4);
+      stage.bendAt(b.x, b.y, 700, 0.016, 0.8);
     }
   }
 
@@ -360,6 +445,7 @@ export class Feel {
       stage.shake(kill ? 8 : strong ? 6 : 3.4, 0.16);
       stage.kick(dir * (strong ? 9 : 5), 0);
       if (kill) stage.zoomPulse = 0.02;
+      this.hands(kill ? 0.35 : strong ? 0.2 : 0, kill ? 0.5 : strong ? 0.4 : 0.25, kill ? 90 : 60);
     }
   }
   private bossBlow(sim: Sim, e: Ev) {
@@ -377,6 +463,8 @@ export class Feel {
       this.hold(open ? 0.07 : 0.035);
       stage.shake(open ? 7 : 3, 0.16);
       stage.kick(dir * (open ? 9 : 4), 0);
+      if (open) this.hands(0.5, 0.6, 110);
+      else this.hands(0.1, 0.35, 60);
     }
   }
 }

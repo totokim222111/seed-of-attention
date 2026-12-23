@@ -77,7 +77,7 @@ export class Exam implements Scene {
     this.root = this.sim.save();
     c.hud.show(true);
     c.hud.root.classList.add('watch');
-    c.hud.prepareMap(L);
+    c.hud.thread.hide();
     c.hud.skills(this.sim.skills);
     c.snd.play('spire');
     c.snd.tone(18000);
@@ -170,7 +170,7 @@ export class Exam implements Scene {
     c.hud.life(a.hp, a.maxHp, a.breath);
     // The touch buttons come back while the player is showing the way.
     c.hud.root.classList.toggle('watch', this.mode !== 'teach');
-    c.hud.frame(dt, sim);
+    c.hud.frame(dt, c.stage.lowness(sim.actors[0].y));
     if (this.mode === 'run') c.hud.ask(this.fast ? '천천히 보기' : '빨리 보기', c.stage.cam.w - 92, c.stage.cam.h - 22);
     else if (this.mode !== 'choice') c.hud.ask(null);
   }
@@ -358,7 +358,7 @@ export class LastHall implements Scene {
     this.run.onEvent = (e) => this.on(e);
     this.cat = new Pilot(this.dreamer.net!, 1);
     c.hud.show(true);
-    c.hud.prepareMap(L);
+    c.hud.thread.hide();
     c.hud.skills(sim.skills);
     this.state = 'intro';
     this.t = 0;
@@ -437,9 +437,9 @@ export class LastHall implements Scene {
     c.stage.frame(sim, dt, slow, this.run.posed);
     c.feel.motion(sim, dt * slow);
     c.hud.life(me.hp, me.maxHp, me.breath);
-    if (this.state === 'fight') c.hud.bossBar(BOSS_NAME.oracle, b.hp / b.maxHp, b.open ? '빈틈' : '', b.open);
+    if (this.state === 'fight' && b.st) c.hud.bossBar(BOSS_NAME.oracle, b.hp / b.maxHp, b.open && b.hp > 0 ? '빈틈' : '', !!b.open);
     else c.hud.bossBar(null);
-    c.hud.frame(dt, sim);
+    c.hud.frame(dt, c.stage.lowness(sim.actors[0].y));
   }
   leave() {
     this.gone = true;

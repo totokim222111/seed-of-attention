@@ -158,7 +158,9 @@ void main(){
     finalColor = vec4(c*a, a); return;
   }
   float w = sin(x*0.021 + uTime*1.3)*2.4 + sin(x*0.047 - uTime*1.9)*1.5;
-  for (int i=0;i<4;i++){ float q = abs(x-uRip[i].x); float r = uRip[i].z; w += uRip[i].w*exp(-r*2.1)*sin((q - r*190.0)*0.055)*exp(-pow((q - r*190.0)/90.0,2.0))*13.0; }
+  // A splash is a pair of waves running apart, its height given in pixels. No water ever stands up like a post.
+  for (int i=0;i<4;i++){ float q = abs(x-uRip[i].x); float r = uRip[i].z; w += uRip[i].w*exp(-r*1.9)*smoothstep(0.0,0.1,r)*sin((q - r*230.0)*0.042)*exp(-pow((q - r*230.0)/105.0,2.0)); }
+  w /= 1.0 + abs(w)/64.0;
   float d = y - w;
   if (d < -1.0) discard;
   float a = smoothstep(-1.0, 1.0, d);
@@ -218,8 +220,13 @@ void main(){
   finalColor = vec4(uHue*k, k*0.12);
 }`;
 
+/** Value noise used by everything that flickers or flows. */
+export const NOISE = `
+float hash(vec2 p){ return fract(sin(dot(p, vec2(41.3,289.1)))*43758.5); }
+float noise(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y); }`;
+
 const progs = new Map<string, GlProgram>();
-const prog = (name: string, fragment: string) => {
+export const prog = (name: string, fragment: string) => {
   let p = progs.get(name);
   if (!p) progs.set(name, (p = GlProgram.from({ vertex: VERT, fragment, name })));
   return p;
@@ -245,9 +252,9 @@ export function setQuad(g: Geometry, x0: number, y0: number, x1: number, y1: num
     q.update();
   }
 }
-const bend = (v: number) => new UniformGroup({ uBend: { value: v, type: 'f32' } });
-const vec = (v: number[]) => ({ value: new Float32Array(v), type: (v.length === 2 ? 'vec2<f32>' : v.length === 3 ? 'vec3<f32>' : 'vec4<f32>') as 'vec3<f32>' });
-const num = (value: number) => ({ value, type: 'f32' as const });
+export const bend = (v: number) => new UniformGroup({ uBend: { value: v, type: 'f32' } });
+export const vec = (v: number[]) => ({ value: new Float32Array(v), type: (v.length === 2 ? 'vec2<f32>' : v.length === 3 ? 'vec3<f32>' : 'vec4<f32>') as 'vec3<f32>' });
+export const num = (value: number) => ({ value, type: 'f32' as const });
 
 /** Distance field and surface character, one texel per cell. */
 function fieldTexture(L: Level): TextureSource {

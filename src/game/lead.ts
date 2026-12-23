@@ -28,6 +28,21 @@ export function trace(id: string): Pt[] {
   return out;
 }
 
+/** Where along a region's run a place lies, from 0 to 1. */
+export function along(id: string, x: number, y: number) {
+  const pts = trace(id);
+  let b = 0,
+    bd = 1e9;
+  for (const p of pts) {
+    const d = Math.hypot(p.x - x, p.y - y);
+    if (d < bd) {
+      bd = d;
+      b = p.s;
+    }
+  }
+  return pts.length ? b / pts[pts.length - 1].s : 0;
+}
+
 type Mode = 'near' | 'fly' | 'wait' | 'see' | 'home';
 
 /**
@@ -125,19 +140,6 @@ export class Lead {
   get part() {
     const n = this.pts.length;
     return n ? (this.pts[this.at]?.s ?? 0) / this.pts[n - 1].s : 0;
-  }
-  /** Where along the run a place of the region lies, for marks on the thread of the way. */
-  partOf(x: number, y: number) {
-    let b = 0,
-      bd = 1e9;
-    for (const p of this.pts) {
-      const d = Math.hypot(p.x - x, p.y - y);
-      if (d < bd) {
-        bd = d;
-        b = p.s;
-      }
-    }
-    return this.pts.length ? b / this.pts[this.pts.length - 1].s : 0;
   }
   private point(s: number): [number, number, boolean] {
     let i = this.at;
@@ -271,6 +273,17 @@ export class Lead {
         this.modeT = 0;
         this.plan(a.x, a.y);
       } else if (calm) this.notice(sim);
+    }
+    // It never drifts across the face of the cat.
+    if (this.mode === 'near' && !this.stay) {
+      const dx = g.x - a.x,
+        dy = g.y - (a.y - 14),
+        d = Math.hypot(dx, dy) || 1;
+      if (d < 52) {
+        const k = (52 - d) * 46 * dt;
+        g.vx += (dx / d) * k;
+        g.vy += (dy / d - 0.5) * k;
+      }
     }
     g.frame(dt, riding);
   }

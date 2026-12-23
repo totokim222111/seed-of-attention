@@ -1,4 +1,4 @@
-import { Assets, Rectangle, Texture } from 'pixi.js';
+import { Assets, CanvasSource, Rectangle, Texture } from 'pixi.js';
 import type { Biome } from '../core/level';
 
 type Frame = [number, number, number, number];
@@ -81,6 +81,69 @@ export class Art {
       this.cut.set(k, t);
     }
     return t;
+  }
+  private blurs = new Map<string, Texture>();
+  /**
+   * The same piece far out of focus, for what passes right in front of the eye. The side that leaves the frame keeps its full
+   * strength, every other side melts away.
+   */
+  soft(sheet: string, i: number, hangs: boolean, air: number[]): Texture {
+    const key = `${sheet}${i}${hangs ? 't' : 'b'}`;
+    const old = this.blurs.get(key);
+    if (old) return old;
+    const from = this.piece(sheet, i);
+    let out = from;
+    try {
+      const f = from.frame,
+        K = 4,
+        P = 6;
+      const w = Math.max(4, Math.round(f.width / K)),
+        h = Math.max(4, Math.round(f.height / K));
+      const W = w + P * 2,
+        H = h + P;
+      const cv = document.createElement('canvas');
+      cv.width = W;
+      cv.height = H;
+      const c = cv.getContext('2d', { willReadFrequently: true })!;
+      c.imageSmoothingQuality = 'high';
+      c.drawImage(from.source.resource as CanvasImageSource, f.x, f.y, f.width, f.height, P, hangs ? 0 : P, w, h);
+      const img = c.getImageData(0, 0, W, H);
+      const n = W * H;
+      let a = new Float32Array(n * 4),
+        b = new Float32Array(n * 4);
+      for (let k = 0; k < n; k++) {
+        const al = img.data[k * 4 + 3] / 255;
+        for (let q = 0; q < 3; q++) a[k * 4 + q] = img.data[k * 4 + q] * al;
+        a[k * 4 + 3] = al;
+      }
+      const G = [0.02, 0.06, 0.12, 0.18, 0.24, 0.18, 0.12, 0.06, 0.02];
+      const y0 = hangs ? 0 : -99,
+        y1 = hangs ? 99999 : H - 1;
+      for (const [dx, dy] of [[1, 0], [0, 1]]) {
+        b.fill(0);
+        for (let y = 0; y < H; y++)
+          for (let x = 0; x < W; x++)
+            for (let g = -4; g <= 4; g++) {
+              const u = x + g * dx,
+                v = Math.max(y0, Math.min(y1, y + g * dy));
+              if (u < 0 || u >= W || v < 0 || v >= H) continue;
+              for (let q = 0; q < 4; q++) b[(y * W + x) * 4 + q] += a[(v * W + u) * 4 + q] * G[g + 4];
+            }
+        [a, b] = [b, a];
+      }
+      for (let k = 0; k < n; k++) {
+        const al = a[k * 4 + 3];
+        // The air between it and the path takes most of its own colour away.
+        for (let q = 0; q < 3; q++) img.data[k * 4 + q] = al > 0.002 ? (a[k * 4 + q] / al) * 0.3 + air[q] * 255 : 0;
+        img.data[k * 4 + 3] = al * 255;
+      }
+      c.putImageData(img, 0, 0);
+      out = new Texture({ source: new CanvasSource({ resource: cv, resolution: 1 / K, alphaMode: 'premultiply-alpha-on-upload', scaleMode: 'linear' }) });
+    } catch (e) {
+      console.warn('no soft piece', key, e);
+    }
+    this.blurs.set(key, out);
+    return out;
   }
   count(sheet: string) {
     return this.has(sheet) ? ((this.meta[sheet] as Frame[]) ?? []).length : 0;

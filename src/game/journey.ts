@@ -6,13 +6,14 @@ import { HOLD, isJump, readAction } from '../ai/actions';
 import { observe } from '../ai/obs';
 import { REGIONS, regionById } from '../data/regions';
 import { newActor, noInput, Sim, type Ev, type Inp } from '../core/sim';
-import { PATTERN_NAME } from '../core/boss';
+import { PATTERN_NAME, type Boss } from '../core/boss';
 import { Lead } from './lead';
 import { Opening } from './opening';
 import { Runner, veil, wait, type Ctx, type Scene } from './loop';
 import { writeSave, type SaveData } from './save';
 import type { Song } from './sound';
 import { BOSS_END, BOSS_LINE, NOTES } from './story';
+import { goalLine, stops } from './way';
 
 const SONGS: Record<string, Song> = { pond: 'pond', sluice: 'pond', canopy: 'grove', foundry: 'foundry', spire: 'spire' };
 const KIND: Record<string, GateKind> = { jump: 'hop', double: 'double', walljump: 'wall', bash: 'bash', dash: 'dash', hit: 'fight', 'boss-hit': 'fight' };
@@ -52,6 +53,9 @@ export class Journey implements Scene {
   private home: { x: number; y: number; far: boolean } | null = null;
   readonly lead: Lead;
   private bossT = 0;
+  /** Seconds since the cat stepped into a guardian's place while nothing has stirred yet. */
+  private hold = -1;
+  private dread = 0;
   private dirty = 0;
   /** Rises with every arrival and departure. Work that began in an earlier visit stops when it wakes up. */
   private visit = 0;
@@ -65,6 +69,32 @@ export class Journey implements Scene {
   private say(text: string, sec?: number) {
     this.c.hud.whisper(text, sec);
     this.lead.say(sec ?? Math.max(3, text.length * 0.11));
+  }
+
+  /** The line over the journey is drawn anew only when something on it has changed. */
+  private known = '';
+  private follow() {
+    const { save, sim } = this;
+    const k = [save.shrines, save.got, save.bosses, save.seen].map((q) => q.length).join();
+    if (k === this.known) return;
+    this.c.hud.thread.load(stops(sim.L, save), !this.known);
+    this.known = k;
+  }
+  /** Where the cat is, for the map. Null while nothing on the page could be true. */
+  get place() {
+    if (this.busy || !this.sim || this.opening) return null;
+    const a = this.sim.actors[0];
+    return { id: this.sim.L.id, x: a.x, y: a.y };
+  }
+  /** Why the cat cannot be somewhere else this moment. */
+  get stuck() {
+    const { sim } = this;
+    if (sim.bossOn && sim.boss && sim.boss.hp > 0) return '수호자와 마주한 동안에는 떠날 수 없습니다.';
+    if (sim.riseOn) return '물이 차오르는 동안에는 떠날 수 없습니다.';
+    return this.deadT >= 0 || this.home || this.hold >= 0 || this.bossT > 0 ? '지금은 떠날 수 없습니다.' : '';
+  }
+  get goal() {
+    return this.sim ? goalLine(stops(this.sim.L, this.save), this.save) : '';
   }
 
   async enter(id: string, at: string, title = true, first = false) {
@@ -89,7 +119,8 @@ export class Journey implements Scene {
     c.hud.show(true);
     c.hud.bossBar(null);
     c.hud.skills(sim.skills);
-    c.hud.prepareMap(L);
+    this.known = '';
+    this.follow();
     c.hud.life(a.hp, a.maxHp, a.breath);
     c.snd.play(SONGS[id] ?? 'pond');
     c.snd.tone(18000);
@@ -145,6 +176,7 @@ export class Journey implements Scene {
     this.run = new Runner(c, sim);
     this.run.onEvent = (e) => this.on(e);
     this.deadT = -1;
+    this.hold = -1;
     this.home = null;
     this.near = L.shrines.some((s) => s.id === at) ? at : '';
     this.pending = [];
@@ -193,7 +225,9 @@ export class Journey implements Scene {
     c.feel.motion(sim, dt * slow);
     c.hud.life(a.hp, a.maxHp, a.breath);
     this.bossHud(dt);
-    c.hud.frame(dt, sim);
+    this.follow();
+    c.hud.thread.frame(dt, this.lead.part);
+    c.hud.frame(dt, c.stage.lowness(p.y));
   }
 
   /** Death costs a second, not a loading screen: the light carries the cat back and the world is as it was. */
@@ -206,7 +240,7 @@ export class Journey implements Scene {
     if (h.far) c.stage.follow(sim, sim.actors[0].x, sim.actors[0].y, dt);
     else c.stage.carry(g.x, g.y + 30, dt, 11);
     c.stage.frame(sim, dt, slow, this.run.posed);
-    c.hud.frame(dt, sim);
+    c.hud.frame(dt);
     if (!there || h.x < 0) return;
     if (h.far) {
       h.x = -1;
@@ -221,6 +255,7 @@ export class Journey implements Scene {
   private riseAgain(cut: boolean) {
     const { c, save } = this;
     const L = this.sim.L;
+    if (this.hold >= 0) this.calm();
     const sim = this.wake(L, save.shrine);
     const a = sim.actors[0];
     c.stage.renew(sim);
@@ -343,6 +378,7 @@ export class Journey implements Scene {
       });
     } else if (p.kind === 'seed') {
       const n = seedsIn(save.got);
+      c.hud.seeds(n);
       const a = sim.actors[0];
       const max = petalsFor(save, c.set.gentle);
       if (max > a.maxHp) {
@@ -415,14 +451,7 @@ export class Journey implements Scene {
     }
     // -- guardian
     const b = sim.boss;
-    if (b && L.boss && !sim.bossOn && b.hp > 0 && a.x > L.boss.x0 + 150 && a.x < L.boss.x1 - 60 && a.y > L.boss.ceil) {
-      sim.bossOn = true;
-      c.snd.play('boss', 0.8);
-      c.hud.region(BOSS_NAME[b.k], '', true);
-      const n = this.falls.get(b.k) ?? 0;
-      const lines = BOSS_LINE[b.k];
-      if (n > 0) this.say(lines[(n - 1) % lines.length], 6);
-    }
+    if (b && L.boss && !sim.bossOn && b.hp > 0) this.approach(b, L.boss, dt);
     if (this.bossT > 0) {
       this.bossT -= dt;
       if (this.bossT <= 0) {
@@ -467,6 +496,59 @@ export class Journey implements Scene {
       });
     }
   }
+  /**
+   * The first time, the place holds its breath: the music sinks, the ground trembles, the frame looks where something is about
+   * to be. A cat that comes back after a fall is spared the wait.
+   */
+  /** A guardian is met only once with the forest holding its breath. Later visits begin at once. */
+  private approach(b: Boss, A: NonNullable<Level['boss']>, dt: number) {
+    const { c, sim, save } = this;
+    const a = sim.actors[0];
+    const inside = a.x > A.x0 + 150 && a.x < A.x1 - 60 && a.y > A.ceil;
+    const met = 'met:' + b.k;
+    if (!inside) {
+      // Whoever turns back at the threshold leaves the trembling behind.
+      if (this.hold >= 0) this.calm();
+      return;
+    }
+    if (this.hold < 0) {
+      this.hold = save.seen.includes(met) ? 9 : 0;
+      if (!this.hold) {
+        c.snd.tone(340, 0.7);
+        c.hud.hushWhisper();
+        c.stage.focus = { x: (A.x0 + A.x1) / 2 + (b.x - (A.x0 + A.x1) / 2) * 0.6, y: A.floor - 250, k: 0.5, h: 860 };
+      }
+    }
+    this.hold += dt;
+    if (this.hold < 1.5) {
+      const u = this.hold / 1.5;
+      c.stage.shake(0.8 + u * 3, 0.12);
+      if (Math.random() < dt * (12 + u * 50)) {
+        const x = c.stage.cam.x + (Math.random() - 0.5) * c.stage.viewW,
+          y = c.stage.cam.y - c.stage.viewH / 2 + 10;
+        const grit = Math.random() < 0.5;
+        c.stage.fx.put(grit ? 'shard' : 'smoke', x, y, { add: false, vx: (Math.random() - 0.5) * 40, vy: 60 + Math.random() * 90, g: grit ? 700 : 60, vr: 5, life: 1.3, s0: grit ? 0.22 : 0.2, s1: grit ? 0.14 : 0.7, a: grit ? 0.9 : 0.3, tint: 0xa9b8b4 });
+      }
+      if ((this.dread -= dt) < 0) {
+        this.dread = 0.62 - u * 0.24;
+        c.snd.thump(74, 32, 0.34, 0.36 + u * 0.4);
+      }
+      return;
+    }
+    if (!save.seen.includes(met)) save.seen.push(met);
+    this.calm();
+    sim.bossOn = true;
+    c.snd.play('boss', 0.35);
+    c.hud.region(BOSS_NAME[b.k], '', true, true);
+    const n = this.falls.get(b.k) ?? 0;
+    const lines = BOSS_LINE[b.k];
+    if (n > 0) this.say(lines[(n - 1) % lines.length], 6);
+  }
+  private calm() {
+    this.hold = -1;
+    this.c.stage.focus = null;
+    this.c.snd.tone(18000, 0.12);
+  }
   private understood(key: string) {
     const n = this.count;
     if (key === 'move') return Math.abs(this.sim.actors[0].x - this.sim.L.spawn[0]) > 260;
@@ -482,9 +564,10 @@ export class Journey implements Scene {
   private bossHud(dt: number) {
     const { sim, c } = this;
     const b = sim.boss;
-    if (!b || !sim.bossOn) return;
+    // Its name is said once, large. The bar comes with the roar.
+    if (!b || !sim.bossOn || b.st === 0) return;
     this.patternT -= dt;
-    const note = b.open ? '빈틈' : this.patternT > 0 ? this.pattern : b.k === 'husk' && b.mem !== 0 ? '껍질이 외운 쪽은 막힌다' : '';
+    const note = b.hp <= 0 ? '' : b.open ? '빈틈' : this.patternT > 0 ? this.pattern : b.k === 'husk' && b.mem !== 0 ? '껍질이 외운 쪽은 막힌다' : '';
     c.hud.bossBar(BOSS_NAME[b.k], b.hp / b.maxHp, note, b.open);
   }
 

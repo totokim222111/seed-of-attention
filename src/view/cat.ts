@@ -11,7 +11,7 @@ export interface CatLook {
   rim: string;
   eye: string;
 }
-export const LOOK_CAT: CatLook = { body: '#f3fffd', shade: '#7cc6dc', rim: '#ffffff', eye: '#0f5a6b' };
+export const LOOK_CAT: CatLook = { body: '#e8f7f6', shade: '#7cc6dc', rim: '#ffffff', eye: '#0f5a6b' };
 export const LOOK_SPIRIT: CatLook = { body: '#fff3cf', shade: '#e7a95a', rim: '#fffdf2', eye: '#7a3c12' };
 
 const S = 160; // half size of the drawing surface in world units * scale
@@ -39,10 +39,30 @@ export class CatRig {
   private earV = 0;
   /** Curled up and asleep until something wakes it. */
   rest = 0;
+  /** The warm light beside it: direction, and how much of it reaches the fur. */
+  private lx = 0;
+  private ly = -1;
+  private lk = 0;
+  /** Where the eyes are. They follow the light whenever nothing else needs them. */
+  private gx = 0;
+  private gy = 0;
+  sky = [0.6, 0.9, 1];
   constructor(readonly look: CatLook = LOOK_CAT, readonly scale = 2) {
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.canvas.height = CAT_BOX * scale;
     this.c = this.canvas.getContext('2d')!;
+  }
+  lamp(dx: number, dy: number, on: boolean, dt: number) {
+    const d = Math.hypot(dx, dy) || 1;
+    const near = on ? clamp(1 - (d - 40) / 230, 0, 1) : 0;
+    this.lk = damp(this.lk, near, 7, dt);
+    if (on) {
+      this.lx = damp(this.lx, dx / d, 9, dt);
+      this.ly = damp(this.ly, dy / d, 9, dt);
+    }
+    const see = on && d < 620 ? 1 : 0;
+    this.gx = damp(this.gx, see * (dx / d), 8, dt);
+    this.gy = damp(this.gy, see * (dy / d), 8, dt);
   }
   land(v: number) {
     this.squashV -= clamp(v / 90, 1.5, 8);
@@ -190,16 +210,45 @@ export class CatRig {
     c.fillStyle = sh;
     c.fillRect(-36, -12, 72, 36);
     c.restore();
-    this.drawHead(a, hx, hy, tilt, atk);
+    this.drawHead(hx, hy, tilt);
     c.restore();
 
-    // 5. halo goes beneath everything already painted
+    // 5. the place lights the fur: the sky from above, and its companion from wherever it is
+    c.save();
+    c.globalCompositeOperation = 'source-atop';
+    const [sr, sg, sb] = this.sky.map((v) => Math.round(v * 255));
+    const over = c.createLinearGradient(0, 18, 0, -26);
+    over.addColorStop(0, `rgba(${sr},${sg},${sb},.30)`);
+    over.addColorStop(0.45, `rgba(${sr},${sg},${sb},0)`);
+    c.fillStyle = over;
+    c.fillRect(-S / 2, -S / 2, S, S);
+    if (this.lk > 0.01) {
+      const l = Math.hypot(this.lx, this.ly) || 1;
+      const ux = this.lx / l,
+        uy = this.ly / l;
+      const warm = c.createLinearGradient(ux * 30, uy * 26, -ux * 12, -uy * 12);
+      warm.addColorStop(0, `rgba(255,206,112,${0.78 * this.lk})`);
+      warm.addColorStop(0.55, `rgba(255,222,160,${0.24 * this.lk})`);
+      warm.addColorStop(1, 'rgba(255,230,180,0)');
+      c.fillStyle = warm;
+      c.fillRect(-S / 2, -S / 2, S, S);
+    }
+    c.restore();
+
+    // 6. eyes and nose last, so that no light ever hides where it is looking
+    c.save();
+    body();
+    this.drawFace(a, hx, hy, tilt, atk);
+    c.restore();
+
+    // 7. halo goes beneath everything already painted
     c.save();
     c.globalCompositeOperation = 'destination-over';
     c.globalAlpha = 0.5 * glow;
-    const halo = c.createRadialGradient(0, -4, 6, 0, -4, 62);
+    const halo = c.createRadialGradient(0, -4, 6, 0, -4, 76);
     halo.addColorStop(0, look.shade);
-    halo.addColorStop(0.35, look.shade + '66');
+    halo.addColorStop(0.3, look.shade + '66');
+    halo.addColorStop(0.62, look.shade + '1f');
     halo.addColorStop(1, look.shade + '00');
     c.fillStyle = halo;
     c.fillRect(-S / 2, -S / 2, S, S);
@@ -345,12 +394,12 @@ export class CatRig {
       tilt = 0.7;
     } else if (!a.ground) hy += clamp(a.vy / 700, -1, 1) * 1.5;
     if (atk >= 0 && a.atkDir === 1) tilt -= 0.5;
+    else if (a.ground && atk < 0 && a.dashT <= 0) tilt += clamp(this.gy, -1, 0.6) * (0.34 - run * 0.26) * (1 - cr);
     return [hx, hy, tilt];
   }
 
-  private drawHead(a: Actor, hx: number, hy: number, tilt: number, atk: number) {
+  private drawHead(hx: number, hy: number, tilt: number) {
     const { c, look } = this;
-    const cr = this.crouch;
     c.fillStyle = look.body;
     c.save();
     c.translate(hx, hy);
@@ -394,6 +443,15 @@ export class CatRig {
     c.fillStyle = sh;
     c.fillRect(-12, -3, 26, 12);
     c.restore();
+    c.restore();
+  }
+  private drawFace(a: Actor, hx: number, hy: number, tilt: number, atk: number) {
+    const { c, look } = this;
+    const cr = this.crouch;
+    c.save();
+    c.translate(hx, hy);
+    c.rotate(tilt);
+    c.scale(1.12, 1.12);
     // eye
     const closed = this.blink < 0 || cr > 0.9 || a.stun > 0;
     c.fillStyle = c.strokeStyle = look.eye;
@@ -404,16 +462,18 @@ export class CatRig {
       c.arc(4.9, -1.9, 2.7, 0.25, Math.PI - 0.25);
       c.stroke();
     } else {
+      const ex = fierce ? 0 : this.gx * a.face * 0.95,
+        ey = fierce ? 0 : this.gy * 0.8;
       c.beginPath();
-      c.ellipse(5, -2.2, 2.35, fierce ? 2.3 : 3.5, 0.1, 0, Math.PI * 2);
+      c.ellipse(5 + ex * 0.6, -2.2 + ey * 0.5, 2.35, fierce ? 2.3 : 3.5, 0.1, 0, Math.PI * 2);
       c.fill();
       c.fillStyle = '#63f0e4';
       c.beginPath();
-      c.ellipse(5.1, -1.1, 1.55, fierce ? 1 : 1.8, 0.1, 0, Math.PI * 2);
+      c.ellipse(5.1 + ex * 1.1, -1.1 + ey, 1.55, fierce ? 1 : 1.8, 0.1, 0, Math.PI * 2);
       c.fill();
       c.fillStyle = '#ffffff';
       c.beginPath();
-      c.arc(5.9, -3.6, 1, 0, 7);
+      c.arc(5.9 + ex * 0.5, -3.6 + ey * 0.4, 1, 0, 7);
       c.fill();
     }
     // nose

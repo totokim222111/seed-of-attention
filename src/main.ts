@@ -7,6 +7,7 @@ import { mountLettering } from './lettering';
 import { installLandscape } from './landscape';
 import { Art } from './view/art';
 import { Stage } from './view/stage';
+import { Look } from './view/look';
 import { Hud } from './game/hud';
 import { Input, mountTouch } from './game/input';
 import { Panel } from './game/panel';
@@ -25,6 +26,7 @@ async function boot() {
   mount.append(app.canvas);
   const art = new Art();
   const stage = new Stage(app, art);
+  const look = new Look(app, stage, app.renderer.resolution);
   const input = new Input(app.canvas);
   const snd = new Sound();
   const set = loadSettings();
@@ -32,13 +34,15 @@ async function boot() {
   const hud = new Hud();
   const panel = new Panel(input);
   const ctx: Ctx = { app, art, stage, input, snd, feel: new Feel(stage, snd), hud, panel, set };
-  stage.shakeK = set.shake;
+  stage.shakeK = input.rumbleK = set.shake;
+  ctx.feel.hands = (low, high, ms) => input.rumble(low, high, ms);
   const fit = () => {
     const w = mount.clientWidth || innerWidth,
       h = mount.clientHeight || innerHeight;
     app.renderer.resize(w, h);
     stage.baseH = h < 520 ? 610 : 720;
     stage.resize(w, h);
+    look.resize(w, h);
   };
   window.addEventListener('resize', fit);
   const land = installLandscape(fit);
@@ -60,7 +64,10 @@ async function boot() {
     input.poll();
     // One bad frame must never stop the clock: an error here would otherwise end the ticker for good.
     try {
-      if (!land.blocked()) shell.update(dt);
+      if (!land.blocked()) {
+        shell.update(dt);
+        if (shell.playing) look.render(dt);
+      }
     } catch (e) {
       if (bad++ < 5) console.error(e);
     }
@@ -70,7 +77,7 @@ async function boot() {
     if (document.hidden) shell.hidden();
     last = performance.now();
   });
-  if (import.meta.env.DEV) (window as unknown as { game: unknown }).game = { ctx, shell };
+  if (import.meta.env.DEV) (window as unknown as { game: unknown }).game = { ctx, shell, look };
   await shell.start();
 }
 void boot();

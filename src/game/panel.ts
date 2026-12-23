@@ -1,5 +1,6 @@
 import type { Input } from './input';
 
+export type Move = 'up' | 'down' | 'left' | 'right';
 export interface Item {
   label: string;
   note?: string;
@@ -20,6 +21,13 @@ export interface Page {
   wide?: boolean;
   /** Lets the picture behind show through. */
   clear?: boolean;
+  /** Takes the whole screen and finds its own way between its buttons. */
+  full?: boolean;
+  move?: (d: Move) => boolean;
+  /** A quieter second line. */
+  note?: string;
+  /** Called once the page stands and can be measured. */
+  ready?: () => void;
 }
 
 /** One quiet page for every menu: a title, a few lines of text to choose from, the world dimmed behind. */
@@ -28,19 +36,26 @@ export class Panel {
   private body = this.el.querySelector<HTMLElement>('.panel-body')!;
   private back: (() => void) | null = null;
   private last: Element | null = null;
+  private page: Page | null = null;
   open = false;
   onToggle: (open: boolean) => void = () => {};
   constructor(readonly input: Input) {
     this.el.addEventListener('keydown', (e) => {
-      const d = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
-      if (d) {
+      const way = ({ ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' } as Record<string, Move>)[e.key];
+      if (!way) return;
+      if (this.move(way)) e.preventDefault();
+      else if (way === 'up' || way === 'down') {
         e.preventDefault();
-        this.walk(d);
+        this.walk(way === 'up' ? -1 : 1);
       }
     });
     this.el.addEventListener('pointerdown', (e) => {
       if (e.target === this.el) this.back?.();
     });
+  }
+  /** Pages with a shape of their own answer to all four directions. */
+  move(d: Move) {
+    return this.page?.move?.(d) ?? false;
   }
   walk(d: number) {
     const f = [...this.body.querySelectorAll<HTMLElement>('button:not(:disabled),input')];
@@ -58,9 +73,11 @@ export class Panel {
       this.onToggle(true);
     }
     this.back = p.back ?? (() => this.close());
+    this.page = p;
     const b = this.body;
     b.replaceChildren();
     b.classList.toggle('wide', !!p.wide);
+    b.classList.toggle('full', !!p.full);
     this.el.classList.toggle('clear', !!p.clear);
     const h = document.createElement('h2');
     h.textContent = p.title;
@@ -68,6 +85,12 @@ export class Panel {
     if (p.text) {
       const t = document.createElement('p');
       t.textContent = p.text;
+      b.append(t);
+    }
+    if (p.note) {
+      const t = document.createElement('p');
+      t.className = 'note';
+      t.textContent = p.note;
       b.append(t);
     }
     if (p.body) b.append(p.body);
@@ -82,8 +105,9 @@ export class Panel {
     b.style.animation = 'none';
     void b.offsetWidth;
     b.style.animation = '';
+    p.ready?.();
     // A name field must not pull up the phone's keyboard by itself.
-    b.querySelector<HTMLElement>(b.querySelector('input[type=text]') ? '.main' : '.main,button:not(:disabled),input')?.focus({ preventScroll: true });
+    b.querySelector<HTMLElement>(p.full || b.querySelector('input[type=text]') ? '.main' : '.main,button:not(:disabled),input')?.focus({ preventScroll: true });
   }
   private item(i: Item): HTMLElement {
     if (i.range || i.flip) {
@@ -136,6 +160,7 @@ export class Panel {
   close() {
     if (!this.open) return;
     this.open = false;
+    this.page = null;
     document.body.classList.remove('in-menu');
     this.el.hidden = true;
     this.input.muted = false;

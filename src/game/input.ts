@@ -23,6 +23,8 @@ export class Input {
   onKey: (code: string) => boolean = () => false;
   /** A pad moving through pages. True when a page took it, so the cat does not hear the same press. */
   onMenu: (k: MenuKey) => boolean = () => false;
+  /** Follows the setting for the shaking of the picture. */
+  rumbleK = 1;
   private nav = '';
   private navT = 0;
 
@@ -70,6 +72,15 @@ export class Input {
     if (this.device === d) return;
     this.device = d;
     this.onDevice(d);
+  }
+  /** A blow is felt in the hands too: on a pad by both motors, on a phone only when it is a heavy one. */
+  rumble(low: number, high: number, ms: number) {
+    const k = Math.min(1, this.rumbleK);
+    if (k <= 0) return;
+    if (this.device === 'pad') {
+      const g = navigator.getGamepads?.().find((p) => p && p.connected);
+      g?.vibrationActuator?.playEffect?.('dual-rumble', { duration: ms, strongMagnitude: low * k, weakMagnitude: high * k }).catch(() => {});
+    } else if (this.device === 'touch' && low >= 0.3) navigator.vibrate?.(Math.round(Math.min(70, 10 + ms * 0.16) * k));
   }
   press(k: string) {
     if (k === 'use' || k === 'u') this.onUse();
@@ -123,8 +134,11 @@ export class Input {
     }
     const start = !!g.buttons[9]?.pressed;
     if (start && !this.pad[9]) this.onKey('Escape');
+    const chart = !!g.buttons[8]?.pressed;
+    if (chart && !this.pad[8]) this.onKey('KeyM');
     this.pad = on;
     this.pad[9] = start;
+    this.pad[8] = chart;
   }
   /** The first step after a press hears the edge, later steps in the same frame do not. */
   step(out: Inp = noInput()): Inp {

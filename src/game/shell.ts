@@ -14,6 +14,7 @@ import { cleanOf, dreamLine, hardest, manner, reportCard, slipLine, tally } from
 import { veil, wait, type Ctx, type Scene } from './loop';
 import type { MenuKey } from './input';
 import type { Item } from './panel';
+import { atlas } from './worldmap';
 import { hasOldSave, loadSave, newSave, writeSave, writeSettings, type Report, type SaveData } from './save';
 import { ENDING } from './story';
 
@@ -61,6 +62,10 @@ export class Shell {
     if (!this.scene) return;
     if (this.c.panel.open && !this.scene.alive) dt = 0;
     this.scene.update(dt);
+  }
+  /** Whether there is a scene to paint behind the pages. */
+  get playing() {
+    return !!this.scene;
   }
   hidden() {
     if (this.save) this.dreamer.keep();
@@ -448,6 +453,7 @@ export class Shell {
     const { panel } = this.c;
     const at = document.activeElement;
     if (panel.open) {
+      if (k !== 'ok' && k !== 'back' && panel.move(k)) return true;
       if (k === 'up' || k === 'down') panel.walk(k === 'up' ? -1 : 1);
       else if (k === 'back') panel.goBack();
       else if (k === 'ok') (at as HTMLElement | null)?.click();
@@ -469,7 +475,7 @@ export class Shell {
   private key(k: string): boolean {
     const { panel } = this.c;
     if (panel.open) {
-      if (k === 'Escape') {
+      if (k === 'Escape' || (this.charted && (k === 'KeyM' || k === 'Tab'))) {
         panel.goBack();
         return true;
       }
@@ -483,7 +489,7 @@ export class Shell {
     if (['Space', 'Enter', 'Escape', 'KeyE', 'KeyZ', 'KeyJ', 'KeyX'].includes(k) && this.scene.skip?.()) return true;
     if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(k)) this.scene.skip?.(true);
     if (k === 'Escape' || k === 'KeyP') this.pause();
-    else if (k === 'KeyM') this.map();
+    else if (k === 'KeyM' || (k === 'Tab' && this.journey)) this.map();
     else return false;
     return true;
   }
@@ -492,7 +498,7 @@ export class Shell {
     if (!this.scene || panel.open) return;
     if (this.scene.pause) return this.scene.pause();
     panel.show({
-      title: '일시정지',
+      title: '일시정지', text: this.journey?.place ? this.journey.goal : undefined,
       items: [
         { label: '계속하기', main: true, run: () => panel.close() },
         ...(this.journey ? [{ label: '지도', run: () => this.map(() => { panel.close(); this.pause(); }) }] : []),
@@ -501,19 +507,26 @@ export class Shell {
       ],
     });
   }
+  /** Tells the browser to give the game the whole screen, or to take it back. */
+  private whole(on: boolean) {
+    if (on) void document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
+    else if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  }
   settings(back: () => void) {
     const { set, snd, stage, panel } = this.c;
     const keep = () => {
       writeSettings(set);
       snd.levels(set.music, set.fx, set.muted);
-      stage.shakeK = set.shake;
+      stage.shakeK = this.c.input.rumbleK = set.shake;
     };
     panel.show({
       title: '설정', back,
       items: [
         { label: '음악', range: { value: set.music, set: (v) => { set.music = v; keep(); } } },
         { label: '효과음', range: { value: set.fx, set: (v) => { set.fx = v; keep(); snd.note(5, 0.2, 0.5); } } },
-        { label: '화면 흔들림', range: { value: set.shake, set: (v) => { set.shake = v; keep(); } } },
+        { label: '소리 끄기', flip: { value: set.muted, set: (v) => { set.muted = v; keep(); } } },
+        ...(document.fullscreenEnabled ? [{ label: '전체 화면', flip: { value: !!document.fullscreenElement, set: (v: boolean) => this.whole(v) } }] : []),
+        { label: '흔들림과 진동', range: { value: set.shake, set: (v) => { set.shake = v; keep(); } } },
         { label: '느긋하게', note: '꽃잎을 세 장 더 가지고 다닙니다', flip: { value: set.gentle, set: (v) => { set.gentle = v; keep(); this.petals(); } } },
         { label: '조작 보기', run: () => this.controls(() => this.settings(back)) },
         { label: '돌아가기', main: true, run: back },
@@ -535,29 +548,33 @@ export class Shell {
     for (const [k, t] of rows) d.insertAdjacentHTML('beforeend', `<dt>${Hud.keys(k, dev)}</dt><dd>${t}</dd>`);
     this.c.panel.show({ title: '조작', body: d, back, items: [{ label: '돌아가기', main: true, run: back }] });
   }
-  map(back?: () => void) {
+  /** The map is open, so the key that opened it closes it again. */
+  private charted = false;
+  map(back?: () => void, region?: string) {
     const j = this.journey;
-    const { panel, hud } = this.c;
-    if (!j?.sim || (panel.open && !back)) return;
-    const done = back ?? (() => panel.close());
-    const box = document.createElement('div');
-    const chain = document.createElement('div');
-    chain.className = 'map-chain';
-    for (const r of REGIONS) {
-      const e = document.createElement(r.id === j.sim.L.id ? 'b' : 'span');
-      const known = j.save.shrines.some((s) => s.startsWith(r.id + '/')) || r.id === j.sim.L.id;
-      e.textContent = known ? r.name : '아직 모르는 곳';
-      chain.append(e);
-    }
-    const c = document.createElement('canvas');
-    c.className = 'map-view';
-    c.width = 1960;
-    c.height = 906;
-    c.setAttribute('role', 'img');
-    c.setAttribute('aria-label', '지금 있는 곳의 지도');
-    box.append(chain, c);
-    panel.show({ title: '기억의 지도', body: box, wide: true, back: done, items: [{ label: '돌아가기', main: true, run: done }] });
-    hud.fullMap(c, j.sim);
+    const { panel } = this.c;
+    const here = j?.place;
+    if (!j || !here || (panel.open && !back && !this.charted)) return;
+    const done = () => {
+      this.charted = false;
+      if (back) back();
+      else panel.close();
+    };
+    this.charted = true;
+    panel.show(
+      atlas(
+        {
+          save: j.save, here, stuck: j.stuck, back: done,
+          turn: (r) => this.map(back, r),
+          go: (r, s) => {
+            this.charted = false;
+            panel.close();
+            void j.jumpTo(r, s);
+          },
+        },
+        region ?? here.id,
+      ),
+    );
   }
   private shrine(id: string) {
     const j = this.journey!;
@@ -581,7 +598,7 @@ export class Shell {
     }
     const items: Item[] = [
       { label: '일어나기', main: true, run: () => panel.close() },
-      { label: '다른 쉼터로', note: `${s.shrines.length}곳을 알고 있어요`, off: s.shrines.length < 2, run: () => this.travel(id) },
+      { label: '다른 쉼터로', note: `${s.shrines.length}곳을 알고 있어요`, off: s.shrines.length < 2, run: () => this.map(() => this.shrine(id)) },
     ];
     if (s.passed) items.push({ label: '고양이 내보내기', run: () => void this.send(s) });
     panel.show({ title: L.shrines.find((q) => q.id === id)?.name || '쉼터', text: known.length ? `고양이는 네 손버릇대로 길을 꿈꿉니다. 지금은 ${manner(s.hand)} 손입니다. 무엇을 꿈꿀까요?` : '', body, items });
@@ -593,18 +610,6 @@ export class Shell {
     await this.night(j.save, k, biome);
     this.scene = j;
     await j.enter(id, j.save.shrine, false);
-  }
-  private travel(here: string) {
-    const j = this.journey!;
-    const { panel } = this.c;
-    const items: Item[] = [];
-    for (const r of REGIONS) {
-      const L = r.make();
-      for (const s of L.shrines) if (j.save.shrines.includes(`${r.id}/${s.id}`)) items.push({ label: s.name, note: r.name, off: s.id === here, run: () => { panel.close(); void j.jumpTo(r.id, s.id); } });
-    }
-    const back = () => this.shrine(here);
-    items.push({ label: '돌아가기', main: true, run: back });
-    panel.show({ title: '어느 쉼터로 갈까', items, back });
   }
 }
 function list(rows: [string, string][]) {

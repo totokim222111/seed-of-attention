@@ -13,8 +13,9 @@ export const LIGHT = 0xffe2a0;
 export class Guide {
   readonly root = new Container();
   private ribbon = new Graphics();
-  private halo = this.part('glow', 0xffc66e);
-  private heart = this.part('glow', 0xffeec2);
+  /** Deeper than gold, because the blue air it shines through takes the red away. */
+  private halo = this.part('glow', 0xff9c46);
+  private heart = this.part('glow', 0xffd98c);
   private star = this.part('star', 0xfff3cf);
   private core = this.part('dot', 0xffffff);
   private petals = [0, 1, 2].map(() => this.part('petal', 0xffe9b4));
@@ -107,17 +108,17 @@ export class Guide {
     const a = this.shown;
     this.halo.position.set(x, y);
     this.halo.scale.set(1.18 * breath);
-    this.halo.alpha = 0.5 * a;
+    this.halo.alpha = 0.46 * a;
     this.heart.position.set(x, y);
-    this.heart.scale.set(0.46 * breath);
-    this.heart.alpha = 0.95 * a;
+    this.heart.scale.set(0.36 * breath);
+    this.heart.alpha = 0.62 * a;
     this.core.position.set(x, y);
     this.core.scale.set(0.42 * (1 + this.beat * 0.4 + this.load * 0.5));
     this.core.alpha = a;
     this.star.position.set(x, y);
     this.star.rotation = t * 0.35;
-    this.star.scale.set(0.3 + this.beat * 0.5 + 0.03 * Math.sin(t * 5));
-    this.star.alpha = (0.4 + this.beat * 0.6) * a;
+    this.star.scale.set(0.46 + this.beat * 0.5 + 0.04 * Math.sin(t * 5));
+    this.star.alpha = (0.62 + this.beat * 0.38) * a;
     // three petals circle it on a tilted ring and fold back when it hurries
     const fold = clamp(v / 700, 0, 1);
     this.petals.forEach((p, i) => {

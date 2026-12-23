@@ -128,6 +128,8 @@ export class Stage {
   private aim = new Graphics();
   private ripples = new Float32Array(16);
   private ripI = 0;
+  /** Rings that bend the finished picture for a moment, where something heavy happened. */
+  waves: { x: number; y: number; t: number; life: number; r: number; k: number; lit: number }[] = [];
   private t = 0;
   private lookX = 0;
   private camVY = 0;
@@ -164,6 +166,7 @@ export class Stage {
     this.guide.hide();
     this.shade = this.shadeTo = 0;
     this.wake = { x: 0, y: 0, r: 0, on: false, k: 0 };
+    this.waves = [];
     light.uniforms.uWake.set([0, 0, 0, 0]);
     light.uniforms.uFar.set([0, 0, 0, 0]);
     this.mids = [];
@@ -246,10 +249,11 @@ export class Stage {
     if (art.count(sheet) >= 6 && L.id !== 'final')
       for (let x = 500, i = 0; x < L.w * 1.3; x += rng.range(720, 1500), i++) {
         const top = i % 2 === 0;
-        const s = new Sprite(art.piece(sheet, rng.pick(top ? FG[b].top : FG[b].low)));
+        const s = new Sprite(art.soft(sheet, rng.pick(top ? FG[b].top : FG[b].low), top, pal.haze.map((v, i) => v * 0.36 + pal.deep[i] * 0.45)));
         s.anchor.set(0.5, top ? 0 : 1);
         const k = rng.range(0.7, 1.05);
         s.scale.set(k * (rng.chance(0.5) ? 1 : -1), k);
+        s.alpha = 0.76;
         this.front.addChild(s);
         this.fgBits.push({ s, x, top, par: rng.range(1.22, 1.36) });
       }
@@ -567,6 +571,13 @@ export class Stage {
       this.shakeT = Math.max(this.shakeT, t);
     }
   }
+  /** A blow runs through the air. k is the push in shares of the frame height, r the reach in world units, lit the colour of its edge. */
+  bendAt(x: number, y: number, r = 420, k = 0.012, life = 0.5, lit = 0, wait = 0) {
+    const push = k * Math.min(1, this.shakeK);
+    if (push <= 0 && !lit) return;
+    this.waves.unshift({ x, y, t: -wait, life, r, k: push, lit });
+    this.waves.length = Math.min(3, this.waves.length);
+  }
   kick(x: number, y: number) {
     this.kickX += x;
     this.kickY += y;
@@ -628,6 +639,11 @@ export class Stage {
     return [(x - this.cam.x) * this.cam.z + this.cam.w / 2, (y - this.cam.y) * this.cam.z + this.cam.h / 2];
   }
 
+  /** How low on the screen a height of the world lies, from 0 at the top to 1. */
+  lowness(y: number) {
+    return this.screen(0, y)[1] / this.cam.h;
+  }
+  /** A splash of the given height in pixels. */
   ripple(x: number, v: number) {
     this.ripples.set([x, 0, 0.001, v], this.ripI * 4);
     this.ripI = (this.ripI + 1) % 4;
@@ -653,6 +669,8 @@ export class Stage {
     // shake and kicks are layered on top of the followed position
     this.shakeT = Math.max(0, this.shakeT - dt);
     const sh = this.shakeT > 0 ? this.shakeA * this.shakeK * Math.min(1, this.shakeT * 6) : 0;
+    for (const w of this.waves) w.t += dt;
+    if (this.waves.length) this.waves = this.waves.filter((w) => w.t < w.life);
     this.kickX = damp(this.kickX, 0, 15, dt);
     this.kickY = damp(this.kickY, 0, 15, dt);
     const ox = Math.sin(t * 91) * sh + this.kickX,
@@ -668,7 +686,12 @@ export class Stage {
     this.mechanisms(sim, g, t, lead);
     this.creatures.frame(sim, g, dt);
     this.stir(dt, t, cx, cy, hw, hh, lead, sim.actors[0]?.vx ?? 0);
-    sim.actors.forEach((a, i) => this.cats[i]?.frame(a, posed[i] ?? a, g, dt));
+    const gl = this.guide.root.visible ? this.guide : null;
+    sim.actors.forEach((a, i) => {
+      // The warm light on its fur comes from its companion: the drop of light, or in the last hall the golden self beside it.
+      const lamp = gl ?? (i && this.cats[0]?.spirit && !sim.actors[0].dead ? (posed[0] ?? null) : null);
+      this.cats[i]?.frame(a, posed[i] ?? a, g, dt, lamp);
+    });
     this.liquid(sim, cx, cy, hw, hh, dt);
     this.air(dt, cx, cy, hw, hh);
     this.fx.step(g);
@@ -849,7 +872,7 @@ export class Stage {
         b = Math.min(x1, cx + hw + 20);
       l.mesh.visible = y - 60 < cy + hh && a < b;
       if (!l.mesh.visible) return;
-      const top = y - (this.pal.mist && l !== this.flood ? 150 : 34);
+      const top = y - (this.pal.mist && l !== this.flood ? 150 : 48);
       setQuad(l.mesh.geometry, a, top, b, Math.max(top + 10, cy + hh + 30), [0, top - y, 1, Math.max(top + 10, cy + hh + 30) - y]);
       (l.group.uniforms.uRip as Float32Array).set(this.ripples);
       l.group.update();
@@ -858,15 +881,22 @@ export class Stage {
     if (this.flood) {
       if (sim.L.rise) {
         this.floodY = sim.riseOn ? sim.riseY : damp(this.floodY, (sim.L.rise.y0 ?? 0) + 700, 0.7, dt);
-        if (sim.riseOn) show(this.flood, this.floodY, sim.L.rise.trigger - 700, sim.L.w);
-        else if (this.floodY < sim.L.rise.y0 + 400) show(this.flood, this.floodY, sim.L.rise.trigger - 700, sim.L.w);
+        // Water knows no edge: wherever the frame looks, it stands at the same height.
+        if (sim.riseOn || this.floodY < sim.L.rise.y0 + 400) show(this.flood, this.floodY, -400, sim.L.w + 400);
         else this.flood.mesh.visible = false;
       }
       const b = sim.boss;
-      if (b?.k === 'leviathan' && sim.bossOn && b.hp > 0 && b.water > 0) show(this.flood, b.water, sim.L.boss!.x0 - 60, sim.L.boss!.x1 + 60);
+      if (b?.k === 'leviathan') {
+        const A = sim.L.boss!;
+        const on = sim.bossOn && b.hp > 0;
+        // It wells up from below when the guardian comes and drains away when it falls.
+        this.bossY = damp(this.bossY > 9e4 ? A.floor + 520 : this.bossY, on ? (b.water > 0 ? b.water : A.floor + 70) : A.floor + 520, on ? (b.st === 0 ? 5 : 40) : 1.6, dt);
+        if (on || this.bossY < A.floor + 500) show(this.flood, this.bossY, -400, sim.L.w + 400);
+      }
     }
   }
   private floodY = 1e5;
+  private bossY = 1e5;
 
   private air(dt: number, cx: number, cy: number, hw: number, hh: number) {
     this.motes += dt * (this.L.biome === 'foundry' ? 20 : 13);

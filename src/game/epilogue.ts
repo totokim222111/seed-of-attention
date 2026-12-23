@@ -57,7 +57,7 @@ export class Epilogue implements Scene {
     c.stage.follow(sim, p.x - 210, p.y, dt);
     c.stage.frame(sim, dt, slow, this.run.posed);
     c.feel.motion(sim, dt * slow);
-    c.hud.frame(dt, sim);
+    c.hud.frame(dt);
   }
   leave() {
     this.gone = true;
