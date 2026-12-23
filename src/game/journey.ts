@@ -482,7 +482,7 @@ export class Journey implements Scene {
       }
       list.push({ id, x: h.x, y: h.y - 74, key: h.key, text: h.text });
     }
-    c.hud.teach(list, c.stage);
+    c.hud.teach(list, c.stage, a);
     for (const n of L.notes)
       if (Math.hypot(n.x - a.x, n.y - a.y) < n.r && !this.told.has(n.id)) {
         this.told.add(n.id);

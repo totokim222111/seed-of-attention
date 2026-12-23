@@ -157,8 +157,11 @@ export class Hud {
     const from = key === 'map' ? '#btn-map .glyph' : `${TOUCH_BUTTON[key]} svg`;
     return `<span class="btn">${document.querySelector(from)?.outerHTML ?? '<i></i>'}</span>`;
   }
-  /** Lessons float in the world where they are useful and leave once the player has understood. */
-  teach(list: { id: string; x: number; y: number; key: string; text: string }[], stage: Stage) {
+  /**
+   * Lessons float in the world where they are useful and leave once the player has understood.
+   * They never cover the cat: when it comes under one, the words rise and ride above its head.
+   */
+  teach(list: { id: string; x: number; y: number; key: string; text: string }[], stage: Stage, cat = { x: 0, y: 0 }) {
     if (!this.card.hidden) list = [];
     const live = new Set(list.map((h) => h.id));
     for (const [id, e] of this.hintEls)
@@ -182,9 +185,16 @@ export class Hud {
         e.classList.add('on');
         if (this.device === 'touch' && TOUCH_BUTTON[h.key]) this.touch.querySelector(TOUCH_BUTTON[h.key])?.classList.add('call');
       }
-      const [x, y] = stage.screen(h.x, h.y);
-      const hw = e.offsetWidth / 2 + 14;
-      e.style.transform = `translate(${Math.round(Math.max(hw, Math.min(stage.cam.w - hw, x)))}px,${Math.round(Math.max(76, Math.min(stage.cam.h - 90, y)))}px) translate(-50%,-50%)`;
+      const [hx, hy] = stage.screen(h.x, h.y);
+      const [cx, cy] = stage.screen(cat.x, cat.y);
+      const z = stage.cam.z;
+      const half = e.offsetWidth / 2;
+      const x = Math.max(half + 14, Math.min(stage.cam.w - half - 14, hx));
+      const home = Math.max(76, Math.min(stage.cam.h - 90, hy));
+      // Fully out of the way by the time the cat is under the first letter, and back a few steps after the last.
+      const k = Math.max(0, Math.min(1, 1 - (Math.abs(x - cx) - half - 44 * z) / (130 * z)));
+      const y = home + k * k * (3 - 2 * k) * Math.min(0, cy - 40 * z - e.offsetHeight / 2 - home);
+      e.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) translate(-50%,-50%)`;
     }
   }
   ask(text: string | null, x = 0, y = 0) {
