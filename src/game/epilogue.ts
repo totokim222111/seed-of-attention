@@ -1,7 +1,7 @@
 import type { Dreamer } from '../ai/dreamer';
 import { makeCourse, type Course, type GateKind } from '../core/course';
 import type { Ability } from '../core/level';
-import { newActor, noInput, Sim } from '../core/sim';
+import { newActor, noInput, R, Sim } from '../core/sim';
 import { Runner, veil, type Ctx, type Scene } from './loop';
 import { Pilot } from './solo';
 
@@ -29,6 +29,7 @@ export class Epilogue implements Scene {
     for (const k of ALL) sim.skills[k] = true;
     sim.actors = [newActor(L.spawn[0], L.spawn[1], 5)];
     c.stage.load(sim);
+    c.stage.grow(new Set(), false);
     this.run = new Runner(c, sim);
     this.cat = new Pilot(this.dreamer.net!);
     c.hud.show(true);
@@ -52,6 +53,8 @@ export class Epilogue implements Scene {
       this.run.reset();
     }
     a.hp = a.maxHp;
+    // Flowers used to open where the light had been. Now they open for the cat.
+    c.stage.flora.touch(a.x, a.y + R, 170);
     const p = this.run.posed[0];
     // The words stand on the left, the cat runs on the right.
     c.stage.follow(sim, p.x - 210, p.y, dt);
@@ -63,6 +66,7 @@ export class Epilogue implements Scene {
     this.gone = true;
     this.c.hud.root.classList.remove('bare');
     this.c.hud.hushWhisper();
+    this.c.hud.tale(null);
     this.c.hud.show(false);
   }
 }

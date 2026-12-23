@@ -1,4 +1,5 @@
 import { noInput, type Inp } from '../core/sim';
+import { padIs } from './story';
 
 export type Device = 'key' | 'pad' | 'touch';
 export type MenuKey = 'up' | 'down' | 'left' | 'right' | 'ok' | 'back';
@@ -107,6 +108,7 @@ export class Input {
     const on = map.map((_, i) => !!g.buttons[i]?.pressed);
     on.forEach((v, i) => {
       if (v && !this.pad[i]) {
+        padIs(g.id);
         this.set('pad');
         if (i < 2 && this.onMenu(i ? 'back' : 'ok')) return;
         if (!this.muted) this.press(map[i]);

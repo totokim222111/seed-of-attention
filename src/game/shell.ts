@@ -280,9 +280,14 @@ export class Shell {
     this.scene = last;
     this.c.snd.play('dream', 2);
     await last.begin();
-    for (const t of ENDING.match(/[^.]+\./g)!) this.c.hud.whisper(t.trim(), 3.6);
-    await wait(8200);
+    await wait(900);
+    for (const t of ENDING) {
+      if (this.scene !== last) return;
+      this.c.hud.tale(t, undefined, true);
+      await wait(4700);
+    }
     if (this.scene !== last) return;
+    this.c.hud.tale(null);
     this.c.panel.close();
     this.c.panel.show({
       title: '여정의 끝', clear: true,
@@ -543,9 +548,21 @@ export class Shell {
   private controls(back: () => void) {
     const d = document.createElement('dl');
     d.className = 'keys';
-    const rows: [string, string][] = [['move', '걷기'], ['jump', '뛰기. 길게 누르면 더 높이'], ['attack', '할퀴기. 위·아래와 함께 누르면 그쪽으로'], ['dash', '빛 질주'], ['bash', '되울림. 누른 채 방향을 고르고 놓기'], ['use', '쉼터에서 꿈꾸기']];
-    const dev = this.c.hud.device === 'touch' ? 'key' : this.c.hud.device;
-    for (const [k, t] of rows) d.insertAdjacentHTML('beforeend', `<dt>${Hud.keys(k, dev)}</dt><dd>${t}</dd>`);
+    const dev = this.c.hud.device,
+      touch = dev === 'touch';
+    // A key that does nothing yet only makes a page longer.
+    const got = (this.journey?.save ?? this.save)?.got ?? [];
+    const has = (a: string) => got.some((q) => q.endsWith(':' + a));
+    const rows: [string, string, boolean][] = [
+      ['move', '걷기', true],
+      ['jump', '뛰기. 길게 누르면 더 높이', true],
+      ['attack', `할퀴기. 위나 아래${touch ? '로 민 채' : '와 함께'} 누르면 그쪽으로`, true],
+      ['dash', '빛 질주', has('dash')],
+      ['bash', '되울림. 누른 채 방향을 고르고 놓기', has('bash')],
+      ['use', '쉼터에서 꿈꾸기', true],
+      ['map', '지도', true],
+    ];
+    for (const [k, t, on] of rows) if (on) d.insertAdjacentHTML('beforeend', `<dt>${!touch ? Hud.keys(k, dev) : k === 'use' ? '<b>꿈꾸기</b>' : Hud.button(k)}</dt><dd>${t}</dd>`);
     this.c.panel.show({ title: '조작', body: d, back, items: [{ label: '돌아가기', main: true, run: back }] });
   }
   /** The map is open, so the key that opened it closes it again. */

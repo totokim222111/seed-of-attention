@@ -226,6 +226,7 @@ button.spot:disabled { cursor: default; color: inherit; }
 /* ---------------------------------------------------------------- 첫 장면 */
 .tale { position: fixed; inset: 0; z-index: 12; pointer-events: none; }
 .tale p { white-space: pre-line; position: absolute; left: 50%; bottom: 13%; width: max-content; max-width: min(720px, 88vw); transform: translateX(-50%); text-align: center; text-wrap: balance; font: 560 clamp(19px, 2.2vw, 30px) / 1.6 var(--font-tale); color: #f6fffc; opacity: 0; text-shadow: 0 1px 4px #000e, 0 0 22px #000c, 0 0 44px #000a; }
+.tale.high p { bottom: auto; top: 15%; }
 .tale p.on { opacity: 1; animation: tale 1.1s ease both; }
 .tale.off p { opacity: 0; animation: none; transition: opacity 0.7s; }
 .tale.held { pointer-events: auto; }
@@ -265,6 +266,11 @@ button.spot:disabled { cursor: default; color: inherit; }
 .keys { display: grid; grid-template-columns: auto 1fr; gap: 14px 22px; align-items: center; margin: 14px 0 20px; font-size: 16px; line-height: 1.5; }
 .keys dt { display: flex; gap: 6px; align-items: center; }
 .keys em { font-style: normal; font-size: 13px; color: var(--soft); }
+.keys b { color: var(--gold); }
+.keys .btn { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #dcfff766; }
+.keys .btn svg { width: 24px; fill: none; stroke: #f2fffb; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.keys .btn .glyph { width: 20px; stroke-width: 1.8; }
+.keys .btn i { width: 18px; height: 18px; border-radius: 50%; background: #dcfff7; }
 
 /* ---------------------------------------------------------------- 꿈과 시험 */
 .hud.bare > :is(.petals, .corner, .touch, .place, .boss) { display: none !important; }

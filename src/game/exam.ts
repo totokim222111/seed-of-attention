@@ -7,6 +7,7 @@ import { observe } from '../ai/obs';
 import { BOSS_NAME, bossArena } from '../core/arena';
 import { GATE_KINDS, GATE_NAME, makeCourse, passed, type Course, type GateKind } from '../core/course';
 import type { Ability } from '../core/level';
+import { clamp, lerp } from '../core/math';
 import { DT, newActor, noInput, Sim, type Inp, type Snap } from '../core/sim';
 import { Runner, veil, wait, type Ctx, type Scene } from './loop';
 import { writeSave, type Report, type SaveData } from './save';
@@ -335,6 +336,8 @@ export class LastHall implements Scene {
   private state: 'intro' | 'fight' | 'lost' | 'won' = 'intro';
   private tries = 0;
   private open = false;
+  /** What the player is: 0 still the light, 1 a golden cat, 2 the light again. */
+  private shape = 0;
   private gone = false;
   private finish!: () => void;
   readonly over: Promise<void>;
@@ -352,8 +355,15 @@ export class LastHall implements Scene {
     sim.actors = [newActor(L.spawn[0] + 60, L.spawn[1], max), newActor(L.spawn[0] - 60, L.spawn[1], 5)];
     sim.foresee = oracleSight(sim, new Net(this.dreamer.net!.flat));
     c.stage.load(sim);
-    // The player is the light that led the way here. It finally takes a shape of its own.
     c.stage.spirit(0);
+    const { guide, cats } = c.stage;
+    this.shape = this.tries ? 1 : 0;
+    cats[0].root.visible = this.shape === 1;
+    guide.hide();
+    if (!this.shape) {
+      guide.want = 1;
+      guide.place(sim.actors[1].x + 52, sim.actors[1].y - 48);
+    }
     this.run = new Runner(c, sim);
     this.run.onEvent = (e) => this.on(e);
     this.cat = new Pilot(this.dreamer.net!, 1);
@@ -366,9 +376,53 @@ export class LastHall implements Scene {
     c.snd.play('boss', 0.6);
     await veil(false, 700);
     if (this.gone) return;
-    c.hud.region(BOSS_NAME.oracle, this.tries ? '' : '빛이 고양이 곁에 섰다', true);
+    c.hud.region(BOSS_NAME.oracle, this.tries ? '' : '이번에는 둘이 함께 싸운다. 금빛이 너다.', this.tries > 0);
     if (this.tries) c.hud.whisper(BOSS_LINE.oracle[(this.tries - 1) % 2], 6);
-    else c.hud.whisper('이번에는 둘이 함께 싸운다. 금빛이 너다.', 5);
+  }
+  /** The light that led the way here takes a shape of its own, and gives it back once the work is done. */
+  private light(dt: number) {
+    const { guide, cats } = this.c.stage;
+    const [me, cat] = this.sim.actors;
+    if (this.state === 'intro' && this.shape === 0) {
+      const u = clamp((this.t - 1) / 0.9, 0, 1),
+        e = u * u * (3 - 2 * u),
+        up = Math.sin(u * Math.PI);
+      const x = lerp(cat.x + 52, me.x, e) + up * 46,
+        y = lerp(cat.y - 48, me.y - 4, e) - up * 78;
+      if (u > 0) guide.ride(x, y, dt);
+      guide.frame(dt, u > 0);
+      if (u < 1) return;
+      this.turn(me.x, me.y);
+      this.shape = 1;
+      cats[0].root.visible = true;
+      cats[0].hitFlash(1);
+      guide.want = 0;
+    } else if (this.state === 'won' && this.t > 3.4) {
+      if (this.shape === 1) {
+        this.turn(me.x, me.y);
+        this.shape = 2;
+        cats[0].root.visible = false;
+        guide.place(me.x, me.y - 8);
+        guide.want = 1;
+      }
+      // Once around the cat, then up and away.
+      const v = this.t - 3.4,
+        q = Math.PI + v * 3.1;
+      guide.pull = v < 2.2 ? 30 : 5;
+      guide.tx = cat.x + Math.cos(q) * (v < 2.2 ? 66 : 30);
+      guide.ty = cat.y - (v < 2.2 ? 46 - Math.sin(q) * 24 : 520);
+      if (v > 3.3) guide.want = 0;
+      guide.frame(dt, false);
+    } else if (guide.root.visible) guide.frame(dt, false);
+  }
+  private turn(x: number, y: number) {
+    const { stage, snd } = this.c;
+    stage.guide.pulse(2);
+    stage.bendAt(x, y, 420, 0.01, 0.8, 0xffe3a1);
+    stage.fx.put('glow', x, y, { s0: 1.2, s1: 4.2, life: 0.8, a: 0.8, tint: 0xffe2a6 });
+    stage.fx.burst('petal', x, y, 18, 200, { drag: 1.5, g: 30, vr: 3, life: 1.7, s0: 0.55, s1: 0.1, tint: 0xfff0c8 });
+    snd.fxPlay('echo_bell', 0.5, 1, 0, 0.7);
+    [5, 7, 10, 12].forEach((n, i) => snd.note(n, 0.12, 2, i * 0.09));
   }
   private on(e: { t: string; x: number; y: number; who?: number; b?: number }) {
     const { c } = this;
@@ -380,6 +434,8 @@ export class LastHall implements Scene {
     if (e.t === 'boss-down') {
       this.state = 'won';
       this.t = 0;
+      // Whoever lies on the ground gets up for the last picture.
+      this.rise = this.rise.map((r) => Math.min(r, 0.8));
       c.hud.whisper(BOSS_END.oracle, 4);
     }
   }
@@ -388,28 +444,29 @@ export class LastHall implements Scene {
     const { c, sim } = this;
     const [me, cat] = sim.actors;
     this.t += dt;
-    if (this.state === 'intro' && this.t > 2.6) {
+    if (this.state === 'intro' && this.t > (this.tries ? 2.4 : 3.2)) {
       this.state = 'fight';
       sim.bossOn = true;
     }
+    this.light(dt);
     c.input.aimFrom = me.bashT >= 0 ? c.stage.screen(...c.stage.bashAt(sim, me)) : null;
     const slow = this.run.run(dt, () => {
       const i = this.c.input.step(this.inp);
-      if (me.dead) Object.assign(i, noInput());
-      sim.step([i, cat.dead || this.state === 'intro' ? noInput() : this.cat.drive(sim)]);
+      if (me.dead || this.shape !== 1) Object.assign(i, noInput());
+      sim.step([i, cat.dead || this.state !== 'fight' ? noInput() : this.cat.drive(sim)]);
     });
-    if (this.state === 'fight') {
-      if (me.dead && cat.dead) {
-        this.state = 'lost';
-        this.t = 0;
-        this.save.deaths++;
-      }
+    if (this.state === 'fight' && me.dead && cat.dead) {
+      this.state = 'lost';
+      this.t = 0;
+      this.save.deaths++;
+    }
+    if (this.state === 'fight' || this.state === 'won') {
       sim.actors.forEach((a, i) => {
         if (!a.dead) return;
         this.rise[i] -= dt;
         if (this.rise[i] > 0) return;
         const other = sim.actors[1 - i];
-        if (other.dead) return;
+        if (other.dead && this.state === 'fight') return;
         const max = a.maxHp;
         Object.assign(a, newActor(other.x - other.face * 40, other.y - 20, max));
         a.hp = 3;
@@ -425,17 +482,17 @@ export class LastHall implements Scene {
       this.tries++;
       void veil(true, 420).then(() => (this.gone ? undefined : this.begin()));
     }
-    if (this.state === 'won' && this.t > 5) {
+    if (this.state === 'won' && this.t > 7.4) {
       this.state = 'intro';
       this.t = -1e9;
       this.finish();
     }
     const b = sim.boss!;
     this.open = b.open;
-    const p = this.run.posed[me.dead && !cat.dead ? 1 : 0];
+    const p = this.run.posed[(me.dead && !cat.dead) || this.shape === 2 ? 1 : 0];
     c.stage.follow(sim, p.x, p.y, dt);
     c.stage.frame(sim, dt, slow, this.run.posed);
-    c.feel.motion(sim, dt * slow);
+    if (this.shape === 1) c.feel.motion(sim, dt * slow);
     c.hud.life(me.hp, me.maxHp, me.breath);
     if (this.state === 'fight' && b.st) c.hud.bossBar(BOSS_NAME.oracle, b.hp / b.maxHp, b.open && b.hp > 0 ? '빈틈' : '', !!b.open);
     else c.hud.bossBar(null);
@@ -443,6 +500,7 @@ export class LastHall implements Scene {
   }
   leave() {
     this.gone = true;
+    this.c.stage.guide.hide();
     this.c.hud.bossBar(null);
     this.c.hud.show(false);
     this.c.input.aimFrom = null;

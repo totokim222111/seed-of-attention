@@ -101,8 +101,8 @@ export class Hud {
     if (this.whisperQ.some((q) => q[0] === text) || (this.whisperT > 0 && this.whisperEl.textContent === text)) return;
     this.whisperQ.push([text, sec || 2.2 + text.length * 0.075]);
   }
-  /** The few lines of the story itself. They stand larger than anything the light says on the way. */
-  tale(text: string | null, skip?: (() => void) | null) {
+  /** The few lines of the story itself. They stand larger than anything the light says on the way. `high` keeps them clear of a cat that runs low. */
+  tale(text: string | null, skip?: (() => void) | null, high = false) {
     const e = $('tale'),
       p = e.querySelector('p')!,
       b = e.querySelector('button')!;
@@ -118,6 +118,7 @@ export class Hud {
       return;
     }
     e.hidden = false;
+    e.classList.toggle('high', high);
     p.classList.remove('on');
     p.textContent = text;
     if (!text) return;
@@ -145,8 +146,14 @@ export class Hud {
   }
 
   static keys(key: string, d: Device) {
+    if (d === 'touch') return '';
     const c = caps(key, d);
     return c.map((k) => `<kbd>${k}</kbd>`).join(key === 'attack' || key === 'bash' ? '<em>또는</em>' : '');
+  }
+  /** The same button that stands on the glass, for pages that name it. */
+  static button(key: string): string {
+    const from = key === 'map' ? '#btn-map .glyph' : `${TOUCH_BUTTON[key]} svg`;
+    return `<span class="btn">${document.querySelector(from)?.outerHTML ?? '<i></i>'}</span>`;
   }
   /** Lessons float in the world where they are useful and leave once the player has understood. */
   teach(list: { id: string; x: number; y: number; key: string; text: string }[], stage: Stage) {

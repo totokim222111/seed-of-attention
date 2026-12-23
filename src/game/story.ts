@@ -45,10 +45,15 @@ const KEYCAP: Record<string, Record<Device, string[]>> = {
   bash: { key: ['F', '우클릭'], pad: ['B'], touch: [] },
   dash: { key: ['Shift'], pad: ['RB'], touch: [] },
   use: { key: ['E'], pad: ['Y'], touch: [] },
+  map: { key: ['M'], pad: ['View'], touch: [] },
   wait: { key: [], pad: [], touch: [] },
 };
 export const TOUCH_BUTTON: Record<string, string> = { move: '.t-stick', jump: '.t-jump', hold: '.t-jump', double: '.t-jump', wall: '.t-jump', attack: '.t-atk', bash: '.t-bash', dash: '.t-dash' };
-export const caps = (key: string, d: Device) => KEYCAP[key]?.[d] ?? [];
+/** What is printed on the pad in the player's hands. */
+const SONY: Record<string, string> = { A: '✕', B: '○', X: '□', Y: '△', RB: 'R1', View: 'Create' };
+let sony = false;
+export const padIs = (id: string) => (sony = /054c|sony|playstation|dualsense|dualshock/i.test(id));
+export const caps = (key: string, d: Device) => (KEYCAP[key]?.[d] ?? []).map((c) => (d === 'pad' && sony ? (SONY[c] ?? c) : c));
 export const ABILITY_KEY: Record<Ability, string> = { double: 'double', wall: 'wall', bash: 'bash', dash: 'dash' };
 
-export const ENDING = '빛이 스러진 뒤에도 고양이는 달렸다. 네가 보여 준 만큼, 그리고 네가 보여 주지 않은 곳까지.';
+export const ENDING = ['빛이 스러진 뒤에도 고양이는 달렸다.', '네가 보여 준 만큼,\n그리고 네가 보여 주지 않은 곳까지.'];
