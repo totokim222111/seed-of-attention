@@ -5,6 +5,7 @@ import './ink.css';
 import './landscape.css';
 import { mountLettering } from './lettering';
 import { installLandscape } from './landscape';
+import { guardTouch } from './touchguard';
 import { Art } from './view/art';
 import { Stage } from './view/stage';
 import { Look } from './view/look';
@@ -18,6 +19,7 @@ import type { Ctx } from './game/loop';
 import { Shell } from './game/shell';
 
 async function boot() {
+  guardTouch();
   mountLettering();
   const mount = document.getElementById('canvas-mount')!;
   const app = new Application();
@@ -52,8 +54,8 @@ async function boot() {
   if (coarse) input.touchUsed();
   input.onDevice = (d) => hud.setDevice(d);
   const wake = () => snd.unlock();
-  window.addEventListener('pointerdown', wake);
-  window.addEventListener('keydown', wake);
+  // A phone lets sound begin when a finger lifts, not when it lands.
+  for (const type of ['pointerdown', 'touchend', 'keydown']) window.addEventListener(type, wake);
   const shell = new Shell(ctx, land);
   let last = performance.now(),
     bad = 0;

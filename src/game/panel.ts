@@ -38,6 +38,8 @@ export class Panel {
   private last: Element | null = null;
   private page: Page | null = null;
   open = false;
+  /** When the page now showing came up. */
+  private since = 0;
   onToggle: (open: boolean) => void = () => {};
   constructor(readonly input: Input) {
     this.el.addEventListener('keydown', (e) => {
@@ -49,8 +51,12 @@ export class Panel {
         this.walk(way === 'up' ? -1 : 1);
       }
     });
-    this.el.addEventListener('pointerdown', (e) => {
-      if (e.target === this.el) this.back?.();
+    // Pressing and letting go beside a page closes it. Closing on the press alone would let the same finger push what lies
+    // behind, and the second half of a double tap still belongs to the button that opened the page.
+    let beside = false;
+    this.el.addEventListener('pointerdown', (e) => (beside = e.target === this.el && performance.now() - this.since > 450));
+    this.el.addEventListener('click', (e) => {
+      if (beside && e.target === this.el) this.back?.();
     });
   }
   /** Pages with a shape of their own answer to all four directions. */
@@ -64,6 +70,7 @@ export class Panel {
     f[(i + d + f.length) % f.length].focus();
   }
   show(p: Page) {
+    this.since = performance.now();
     if (!this.open) {
       this.last = document.activeElement;
       this.open = true;

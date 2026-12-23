@@ -1,14 +1,15 @@
 {
   "name": "seed-of-attention",
-  "version": "17.2.0",
+  "version": "17.2.1",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host --port 5182 --strictPort",
-    "build": "tsc --noEmit && vite build",
+    "build": "npm run check:touch && tsc --noEmit && vite build",
     "preview": "vite preview --host --port 4182 --strictPort",
     "typecheck": "tsc --noEmit",
     "make:traces": "esbuild scripts/make_traces.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/make_traces.mjs --log-level=warning && node node_modules/.cache/make_traces.mjs",
+    "check:touch": "node scripts/check_touch.mjs",
     "check:world": "esbuild scripts/check_world.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/check_world.mjs --log-level=warning && node node_modules/.cache/check_world.mjs",
     "check:cat": "esbuild scripts/check_cat.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/check_cat.mjs --log-level=warning && node node_modules/.cache/check_cat.mjs",
     "check:players": "esbuild scripts/check_players.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/check_players.mjs --log-level=warning && node node_modules/.cache/check_players.mjs",

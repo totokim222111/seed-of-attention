@@ -82,7 +82,7 @@
   flex-direction: column;
   justify-content: safe center;
   align-items: center;
-  touch-action: pan-y;
+  touch-action: manipulation;
   overflow: auto;
   scrollbar-width: none;
 }
@@ -139,7 +139,6 @@
   color: #d8f1f2;
   min-height: 48px;
   min-width: 48px;
-  touch-action: manipulation;
   position: relative;
   text-shadow: 0 2px 6px #000c;
   transition: color .14s, text-shadow .14s, transform .1s;
