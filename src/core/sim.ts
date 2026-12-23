@@ -893,7 +893,11 @@ export class Sim {
             const q = Math.hypot(a.x - s.x, a.y - s.y);
             if (Math.abs(q - rad) < 20) this.hurt(a, w, s.x, 'ring');
           } else if (s.k === 7) {
-            if (s.t > s.tx && s.t < s.tx + 0.16 && Math.abs(a.x - s.x) < s.r && Math.abs(a.y - s.y) < s.r * 1.25) this.hurt(a, w, s.x, 'lance');
+            // Water strikes as a column, a lance fills the round mark that announced it.
+            const dx = Math.abs(a.x - s.x),
+              dy = Math.abs(a.y - s.y);
+            const struck = this.boss?.k === 'leviathan' ? dx < s.r && dy < s.r * 1.25 : Math.hypot(dx, dy) < s.r + 6;
+            if (s.t > s.tx && s.t < s.tx + 0.16 && struck) this.hurt(a, w, s.x, 'lance');
           } else {
             const reach = s.k === 2 ? 24 : s.r + 11;
             if (Math.abs(s.x - a.x) < reach && Math.abs(s.y - (s.k === 2 ? 14 : 0) - a.y) < (s.k === 2 ? 32 : reach) && Math.hypot(s.x - a.x, s.y - a.y) < reach + 20) {

@@ -20,6 +20,8 @@ export interface Scene {
   pause?(): void;
   map?(): void;
   use?(): void;
+  /** Goes on to the next moment of something that is only being watched. False when there is nothing to pass over. */
+  skip?(all?: boolean): boolean;
   leave(): void;
 }
 

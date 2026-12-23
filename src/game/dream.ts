@@ -188,7 +188,7 @@ export class Dream implements Scene {
     this.draw();
     c.stage.follow(show, this.start[0], this.start[1], dt);
     c.stage.frame(show, dt, 1, show.actors);
-    c.hud.frame(dt, null);
+    c.hud.frame(dt);
     if (this.phase !== 'end' && this.phase !== 'out') c.hud.ask('건너뛰기', c.stage.cam.w - 90, c.stage.cam.h - 22);
   }
   private next() {

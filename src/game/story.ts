@@ -3,9 +3,9 @@ import type { Device } from './input';
 
 /** Every line the game speaks. The narrator is the light that leads the cat, so it talks to the player as "너". */
 export const INTRO = [
-  '숲이 잠든 밤, 연못에 빛 한 방울이 떨어졌다.',
-  '빛은 고양이의 모습을 얻었지만, 아직 뛰는 법조차 몰랐다.',
-  '네가 이끌면 고양이는 배운다. 언젠가 네 손 없이도 달릴 수 있도록.',
+  '숲이 잠든 밤, 빛 한 방울이 떨어졌다.',
+  '빛이 닿은 자리에서 작은 고양이가 눈을 떴다.',
+  '네가 그 빛이다. 네가 이끌면 고양이는 배운다.\n언젠가 네 손 없이도 달릴 수 있도록.',
 ];
 export const NOTES: Record<string, string> = {
   ram: '껍질벌레는 앞만 보고 달린다. 금 간 벽을 등지고 서서 달려들게 하자.',
@@ -45,10 +45,15 @@ const KEYCAP: Record<string, Record<Device, string[]>> = {
   bash: { key: ['F', '우클릭'], pad: ['B'], touch: [] },
   dash: { key: ['Shift'], pad: ['RB'], touch: [] },
   use: { key: ['E'], pad: ['Y'], touch: [] },
+  map: { key: ['M'], pad: ['View'], touch: [] },
   wait: { key: [], pad: [], touch: [] },
 };
 export const TOUCH_BUTTON: Record<string, string> = { move: '.t-stick', jump: '.t-jump', hold: '.t-jump', double: '.t-jump', wall: '.t-jump', attack: '.t-atk', bash: '.t-bash', dash: '.t-dash' };
-export const caps = (key: string, d: Device) => KEYCAP[key]?.[d] ?? [];
+/** What is printed on the pad in the player's hands. */
+const SONY: Record<string, string> = { A: '✕', B: '○', X: '□', Y: '△', RB: 'R1', View: 'Create' };
+let sony = false;
+export const padIs = (id: string) => (sony = /054c|sony|playstation|dualsense|dualshock/i.test(id));
+export const caps = (key: string, d: Device) => (KEYCAP[key]?.[d] ?? []).map((c) => (d === 'pad' && sony ? (SONY[c] ?? c) : c));
 export const ABILITY_KEY: Record<Ability, string> = { double: 'double', wall: 'wall', bash: 'bash', dash: 'dash' };
 
-export const ENDING = '빛이 스러진 뒤에도 고양이는 달렸다. 네가 보여 준 만큼, 그리고 네가 보여 주지 않은 곳까지.';
+export const ENDING = ['빛이 스러진 뒤에도 고양이는 달렸다.', '네가 보여 준 만큼,\n그리고 네가 보여 주지 않은 곳까지.'];

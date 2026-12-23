@@ -4,18 +4,26 @@ import type { Biome, Level, Pt } from '../core/level';
 import { BASH_R, R, type Actor, type Ev, type Sim } from '../core/sim';
 import { Art, PAL, type Pal } from './art';
 import { Fx, stamp } from './fx';
-import { draftMesh, groundMesh, light, liquidMesh, planeMesh, quad, rayMesh, setQuad, stripMesh } from './shaders';
+import { draftMesh, fieldTexture, flowMesh, groundMesh, light, liquidMesh, planeMesh, quad, rayMesh, raze, setQuad, stripMesh } from './shaders';
 import { CatView } from './catView';
 import { Creatures } from './creatures';
+import { Drops } from './drops';
+import { Flora } from './flora';
+import { Guide } from './guide';
 
 type Line = { p: Pt; n: Pt }[];
 const FG: Record<Biome, { top: number[]; low: number[] }> = {
   pond: { top: [0, 1, 2], low: [4, 5] }, sluice: { top: [0, 2], low: [4, 5] }, canopy: { top: [0, 1], low: [4, 5] }, foundry: { top: [0, 1], low: [4, 5] }, spire: { top: [0, 1], low: [4, 5] },
 };
+/** How far below the walkable line of a painted edge its bare stones and roots begin. */
+const BARE: Record<Biome, number> = { pond: 24, sluice: 28, canopy: 30, foundry: 40, spire: 46 };
 const TONE: Record<Biome, number[]> = { pond: [0.72, 0.84, 0.86], sluice: [0.7, 0.86, 0.88], canopy: [0.92, 0.9, 0.78], foundry: [0.92, 0.84, 0.82], spire: [0.86, 0.82, 0.94] };
 
-/** Boundary of the merged ground, split into runs whose outward normal passes a test. */
-function contour(L: Level, test: (nx: number, ny: number) => boolean, step = 13): Line[] {
+/**
+ * Boundary of the merged ground, split into runs whose outward normal passes a test. Sharp corners are worn off in the
+ * rock itself; with a longer reach the line follows the worn corner instead of breaking there.
+ */
+function contour(L: Level, test: (nx: number, ny: number) => boolean, step = 13, reach = 5): Line[] {
   const f = L.sdf;
   const out: Line[] = [];
   for (const { pts } of L.polys) {
@@ -29,15 +37,22 @@ function contour(L: Level, test: (nx: number, ny: number) => boolean, step = 13)
     }
     const mark = dense.map(([x, y]) => {
       if (x < 2 || y < 2 || x > L.w - 2 || y > L.h - 2) return null;
-      const d = f.at(x, y);
-      if (Math.abs(d) > 5) return null;
-      let nx = f.at(x + 7, y) - f.at(x - 7, y),
+      let d = f.at(x, y);
+      if (Math.abs(d) > reach) return null;
+      let nx = 0,
+        ny = 0;
+      for (let k = reach > 5 ? 4 : 1; k; k--) {
+        nx = f.at(x + 7, y) - f.at(x - 7, y);
         ny = f.at(x, y + 7) - f.at(x, y - 7);
-      const l = Math.hypot(nx, ny);
-      if (l < 6) return null;
-      nx /= l;
-      ny /= l;
-      return test(nx, ny) ? { p: [x - nx * d, y - ny * d] as Pt, n: [nx, ny] as Pt } : null;
+        const l = Math.hypot(nx, ny);
+        if (l < 6) return null;
+        nx /= l;
+        ny /= l;
+        x -= nx * d;
+        y -= ny * d;
+        d = f.at(x, y);
+      }
+      return test(nx, ny) ? { p: [x, y] as Pt, n: [nx, ny] as Pt } : null;
     });
     const n = mark.length;
     let s = mark.findIndex((m) => !m);
@@ -53,6 +68,54 @@ function contour(L: Level, test: (nx: number, ny: number) => boolean, step = 13)
     }
   }
   return out;
+}
+
+/** A narrow tip wears its moss like a cap: the strip goes on down both sides of it instead of sitting there as a cut-off piece. */
+function capped(L: Level, tops: Line[]): Line[] {
+  const wide = contour(L, (_, ny) => ny < 0.25, 9, 26);
+  return tops.map((run) => {
+    const a = run[0].p,
+      b = run[run.length - 1].p;
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 74) return run;
+    const m = run[run.length >> 1].p;
+    const near = (q: Line[number]) => Math.hypot(q.p[0] - m[0], q.p[1] - m[1]);
+    for (const w of wide) {
+      let i = 0;
+      w.forEach((q, k) => near(q) < near(w[i]) && (i = k));
+      if (near(w[i]) > 14) continue;
+      const cap = w.slice(Math.max(0, i - 8), i + 9);
+      return cap.length > run.length ? cap : run;
+    }
+    return run;
+  });
+}
+
+/** The frame may look this far past the left edge of a level: the way in stands there whole, and the cat never starts under a thumb. */
+const PAST = 150;
+/** The land goes on level beyond that edge. */
+function onward(runs: Line[]): Line[] {
+  return runs.map((run) => {
+    const { p, n } = run[0];
+    if (p[0] > 16 || Math.abs(n[1]) < 0.7) return run;
+    const more: Line = [];
+    for (let x = -PAST - 60; x < p[0] - 8; x += 20) more.push({ p: [x, p[1]], n: [0, Math.sign(n[1])] });
+    return [...more, ...run];
+  });
+}
+
+/** Darkness with a soft opening in the middle, where the light is. */
+function night(): Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d')!;
+  const r = g.createRadialGradient(256, 256, 0, 256, 256, 92);
+  r.addColorStop(0, '#010a1300');
+  r.addColorStop(0.35, '#010a1352');
+  r.addColorStop(0.7, '#010a13c4');
+  r.addColorStop(1, '#010a13ff');
+  g.fillStyle = r;
+  g.fillRect(0, 0, 512, 512);
+  return Texture.from(c);
 }
 
 export interface Cam {
@@ -75,6 +138,16 @@ export class Stage {
   private front = new Container();
   readonly over = new Container();
   readonly fx = new Fx();
+  /** The light that leads. The place knows nothing about it, so it survives every change of scene. */
+  readonly guide: Guide;
+  readonly flora = new Flora();
+  readonly drops = new Drops();
+  /** Dusk over the place, below the light. Used when only the light should be seen. */
+  private dusk = new Sprite();
+  shade = 0;
+  shadeTo = 0;
+  /** How far the region has woken up: a wave of light that starts where its guardian fell. */
+  private wake = { x: 0, y: 0, r: 0, on: false, k: 0 };
   cam: Cam = { x: 0, y: 0, z: 1, w: 1280, h: 720 };
   baseH = 720;
   L!: Level;
@@ -87,24 +160,24 @@ export class Stage {
   private flood: { mesh: Mesh<any, any>; group: UniformGroup } | null = null;
   private plats: { c: Container; s: Sprite; kind: string; fall: number }[] = [];
   private leafT: number[] = [];
-  private beams: { group: UniformGroup; glow: Sprite }[] = [];
+  private beams: { mesh: Mesh<any, any>; group: UniformGroup; glow: Sprite; from: Container | null; mouth: Sprite | null; foot: boolean; len: number }[] = [];
   private bells: { s: Sprite; glow: Sprite; swing: number; v: number }[] = [];
   private doors: { s: Sprite; open: number; glow: Sprite }[] = [];
   private lanterns: { s: Sprite; glow: Sprite; ring: Sprite; pull: number }[] = [];
   private pickups: { c: Container; id: string; kind: string; y: number }[] = [];
   private shrines: { glow: Sprite; s: Sprite; near: number }[] = [];
   private lotus: { s: Sprite; sq: number; v: number }[] = [];
-  private portals: Sprite[] = [];
+  /** The gates, and how far each is lit. A gate that leads onward stays dark until the wave of the waking forest reaches it. */
+  private gates: { s: Sprite; glow: Sprite; x: number; y: number; dark: boolean; k: number }[] = [];
   private shaftBits: { s: Sprite; ph: number; a: number }[] = [];
   private fgBits: { s: Sprite; x: number; top: boolean; par: number }[] = [];
-  private wisp = new Sprite(stamp('glow'));
-  private wispA = 0;
-  wispOn = false;
   private aim = new Graphics();
   private ripples = new Float32Array(16);
   private ripI = 0;
+  /** Rings that bend the finished picture for a moment, where something heavy happened. */
+  waves: { x: number; y: number; t: number; life: number; r: number; k: number; lit: number }[] = [];
   private t = 0;
-  private look = 0;
+  private lookX = 0;
   private camVY = 0;
   private anchorY = 0;
   private lift = 92;
@@ -122,21 +195,28 @@ export class Stage {
 
   constructor(readonly app: Application, readonly art: Art) {
     this.creatures = new Creatures(this);
-    this.world.addChild(this.back, this.water, this.solid, this.things, this.life, this.fx.mix, this.tide, this.fx.add, this.over);
+    this.guide = new Guide(this);
+    this.dusk.texture = night();
+    this.dusk.anchor.set(0.5);
+    this.dusk.alpha = 0;
+    this.world.addChild(this.back, this.water, this.solid, this.flora.root, this.things, this.drops.root, this.life, this.dusk, this.guide.root, this.fx.mix, this.tide, this.fx.add, this.over);
     this.root.addChild(this.far, this.midLayer, this.shafts, this.world, this.front);
-    this.wisp.anchor.set(0.5);
-    this.wisp.blendMode = 'add';
     app.stage.addChild(this.root);
   }
 
   clear() {
-    for (const c of [this.far, this.midLayer, this.shafts, this.back, this.solid, this.things, this.life, this.water, this.tide, this.front, this.over]) for (const k of c.removeChildren()) k.destroy({ children: true });
-    this.wisp = new Sprite(stamp('glow'));
-    this.wisp.anchor.set(0.5);
-    this.wisp.blendMode = 'add';
-    this.wisp.alpha = 0;
+    for (const c of [this.far, this.midLayer, this.shafts, this.back, this.solid, this.things, this.life, this.water, this.tide, this.front, this.over]) for (const k of c.removeChildren()) raze(k);
     this.aim = new Graphics();
+    this.flora.clear();
+    this.drops.clear();
+    this.guide.hide();
+    this.shade = this.shadeTo = 0;
+    this.wake = { x: 0, y: 0, r: 0, on: false, k: 0 };
+    this.waves = [];
+    light.uniforms.uWake.set([0, 0, 0, 0]);
+    light.uniforms.uFar.set([0, 0, 0, 0]);
     this.mids = [];
+    this.dawn = 0;
     this.liquids = [];
     this.flood = null;
     this.plats = [];
@@ -147,7 +227,7 @@ export class Stage {
     this.pickups = [];
     this.shrines = [];
     this.lotus = [];
-    this.portals = [];
+    this.gates = [];
     this.shaftBits = [];
     this.fgBits = [];
     this.cats = [];
@@ -187,11 +267,15 @@ export class Stage {
       this.shaftBits.push({ s, ph: rng.range(0, 6.3), a: rng.range(0.1, 0.24) * (b === 'foundry' ? 0.5 : 1) });
     }
     // -- ground
-    this.solid.addChild(groundMesh(L, art.t('tex_' + b), pal));
+    const field = fieldTexture(L);
+    this.solid.addChild(groundMesh(L, art.t('tex_' + b), pal, field));
     const tops = contour(L, (_, ny) => ny < -0.42);
     const e = art.edge(b);
     if (e && art.has('edge_' + b)) {
-      const g = this.ribbon(tops, e, b === 'foundry' || b === 'spire' ? 0.42 : 0.5);
+      const k = b === 'foundry' || b === 'spire' ? 0.42 : 0.5;
+      const roof = this.eaves(onward(contour(L, (_, ny) => ny > 0.5)), e, k, BARE[b]);
+      if (roof) this.solid.addChild(stripMesh(roof, art.t('edge_' + b), TONE[b].map((v) => v * 0.46)));
+      const g = this.ribbon(onward(capped(L, tops)), e, k);
       if (g) this.solid.addChild(stripMesh(g, art.t('edge_' + b), TONE[b]));
     }
     this.dress(tops, contour(L, (_, ny) => ny > 0.72), rng);
@@ -200,12 +284,12 @@ export class Stage {
     // -- liquids
     for (const d of L.drafts) this.water.addChild(draftMesh(pal.rim.map((v, i) => v * 0.5 + pal.liquid[0][i] * 0.6), d.x, d.y, d.w, d.h));
     for (const w of L.water) {
-      const l = liquidMesh(pal);
+      const l = liquidMesh(pal, L, field);
       this.water.addChild(l.mesh);
       this.liquids.push({ ...l, y: w.y, x: w.x, w: w.w });
     }
     if (L.rise || L.boss?.kind === 'leviathan') {
-      const l = liquidMesh(PAL.sluice);
+      const l = liquidMesh(PAL.sluice, L, field);
       l.mesh.visible = false;
       this.tide.addChild(l.mesh);
       this.flood = l;
@@ -215,20 +299,55 @@ export class Stage {
     if (art.count(sheet) >= 6 && L.id !== 'final')
       for (let x = 500, i = 0; x < L.w * 1.3; x += rng.range(720, 1500), i++) {
         const top = i % 2 === 0;
-        const s = new Sprite(art.piece(sheet, rng.pick(top ? FG[b].top : FG[b].low)));
+        const s = new Sprite(art.soft(sheet, rng.pick(top ? FG[b].top : FG[b].low), top, pal.haze.map((v, i) => v * 0.36 + pal.deep[i] * 0.45)));
         s.anchor.set(0.5, top ? 0 : 1);
         const k = rng.range(0.7, 1.05);
         s.scale.set(k * (rng.chance(0.5) ? 1 : -1), k);
+        s.alpha = 0.76;
         this.front.addChild(s);
         this.fgBits.push({ s, x, top, par: rng.range(1.22, 1.36) });
       }
     this.creatures.load(sim);
-    this.over.addChild(this.wisp, this.aim);
+    this.tops = tops;
+    this.over.addChild(this.aim);
     for (const a of sim.actors) this.addCat(a);
     const a = sim.actors[0];
     if (a) this.snap(a);
   }
 
+  private tops: Line[] = [];
+  /** Flowers wait where the light has not been yet. Cells it already passed stand open from the start. */
+  grow(known: Set<number>, awake: boolean) {
+    this.flora.clear();
+    this.flora.load(this.L, this.tops, this.pal, known, awake);
+    if (awake) this.wake = { x: 0, y: 0, r: 1e5, on: true, k: 1 };
+  }
+  /** The guardian is gone and the region opens around the place where it fell. */
+  awaken(x: number, y: number) {
+    this.wake = { x, y, r: 0, on: true, k: 1 };
+  }
+  /** True where the forest is awake already. */
+  awake(x: number, y: number) {
+    const w = this.wake;
+    return w.on && Math.hypot(x - w.x, y - w.y) < w.r;
+  }
+  get waking() {
+    return this.wake.on && this.wake.r < 9e4;
+  }
+
+  /** The same place with everything that lives in it back where it started. */
+  renew(sim: Sim) {
+    this.creatures.clear();
+    for (const k of this.life.removeChildren()) raze(k);
+    for (const k of this.over.removeChildren()) {
+      if (k === this.aim) this.over.addChild(k);
+      else raze(k);
+    }
+    this.cats = [];
+    this.creatures.load(sim);
+    this.over.addChild(this.aim);
+    for (const a of sim.actors) this.addCat(a);
+  }
   addCat(a: Actor, spirit = false) {
     const v = new CatView(spirit, this);
     this.life.addChild(v.root);
@@ -242,7 +361,7 @@ export class Stage {
     const old = this.cats[i],
       v = new CatView(true, this);
     this.life.removeChild(old.root);
-    old.root.destroy({ children: true });
+    raze(old.root);
     this.life.addChild(v.root);
     this.cats[i] = v;
   }
@@ -259,6 +378,9 @@ export class Stage {
       for (let i = 1; i < run.length; i++) len += Math.hypot(run[i].p[0] - run[i - 1].p[0], run[i].p[1] - run[i - 1].p[1]);
       let at = 0;
       const taper = Math.min(24, len * 0.3);
+      // Around a tip the roots of both sides would meet inside the rock.
+      const [p0, p1] = [run[0].n, run[run.length - 1].n];
+      const root = p0[0] * p1[0] + p0[1] * p1[1] < 0.3 && len < 220 ? 0.52 : 1;
       for (let i = 0; i < run.length; i++) {
         const { p, n } = run[i];
         if (i) {
@@ -273,11 +395,58 @@ export class Stage {
         m[1] /= l;
         const u = s / (e.w * k);
         const up = e.line * k * (0.55 + 0.45 * f),
-          dn = (e.h - e.line) * k * (0.35 + 0.65 * f);
+          dn = (e.h - e.line) * k * (0.35 + 0.65 * f) * root;
         const base = pos.length / 2;
         pos.push(p[0] + m[0] * up, p[1] + m[1] * up, p[0], p[1], p[0] - m[0] * dn, p[1] - m[1] * dn);
         uv.push(u, 0.001, u, e.line / e.h, u, 0.999);
         fade.push(f < 1 ? f : 2, f, f);
+        if (i) idx.push(base - 3, base, base - 2, base - 2, base, base + 1, base - 2, base + 1, base - 1, base - 1, base + 1, base + 2);
+      }
+    }
+    if (!idx.length) return null;
+    return new Geometry({
+      attributes: { aPosition: { buffer: new Float32Array(pos), format: 'float32x2' }, aUV: { buffer: new Float32Array(uv), format: 'float32x2' }, aFade: { buffer: new Float32Array(fade), format: 'float32' } },
+      indexBuffer: new Uint32Array(idx),
+    });
+  }
+
+  /** Stones show under a roof and roots hang out of it, darker than any ledge, so nobody takes them for ground. */
+  private eaves(runs: Line[], e: { w: number; h: number; line: number }, k: number, skip: number) {
+    const pos: number[] = [],
+      uv: number[] = [],
+      fade: number[] = [],
+      idx: number[] = [];
+    const IN = 15,
+      MID = 5;
+    const v0 = (e.line + skip) / e.h,
+      hang = (e.h - e.line - skip) * k * 1.12;
+    for (const run of runs) {
+      let len = 0;
+      for (let i = 1; i < run.length; i++) len += Math.hypot(run[i].p[0] - run[i - 1].p[0], run[i].p[1] - run[i - 1].p[1]);
+      if (len < 34) continue;
+      let s = hash2(run[0].p[0], run[0].p[1]) * e.w * k,
+        at = 0;
+      const taper = Math.min(46, len * 0.42);
+      for (let i = 0; i < run.length; i++) {
+        const { p, n } = run[i];
+        if (i) {
+          const d = Math.hypot(p[0] - run[i - 1].p[0], p[1] - run[i - 1].p[1]);
+          s += d;
+          at += d;
+        }
+        const f = clamp(Math.min(at, len - at) / taper, 0, 1),
+          full = f * (2 - f);
+        // Roots know which way is down, whatever the slope of the rock.
+        const m: Pt = [n[0] * 0.45, n[1] * 0.45 + 0.55];
+        const l = Math.hypot(m[0], m[1]);
+        m[0] /= l;
+        m[1] /= l;
+        const out = hang * (0.3 + 0.7 * full);
+        const u = s / (e.w * k);
+        const base = pos.length / 2;
+        pos.push(p[0] - m[0] * IN, p[1] - m[1] * IN, p[0] - m[0] * MID, p[1] - m[1] * MID, p[0] + m[0] * out, p[1] + m[1] * out);
+        uv.push(u, v0, u, v0 + ((0.999 - v0) * (IN - MID)) / (IN + hang), u, 0.999);
+        fade.push(0, full, full < 1 ? full : 1.6);
         if (i) idx.push(base - 3, base, base - 2, base - 2, base, base + 1, base - 2, base + 1, base - 1, base - 1, base + 1, base + 2);
       }
     }
@@ -367,9 +536,9 @@ export class Stage {
       const h = Math.min(330, p.h + 30);
       s.scale.set(h / Math.max(1, s.texture.height));
       s.position.set(p.x + p.w / 2, p.y + p.h + 8);
-      this.glowAt(things, s.x, s.y - h * 0.46, h * 0.62, pal.glow, 0.6);
+      const glow = this.glowAt(things, s.x, s.y - h * 0.46, h * 0.62, pal.glow, 0.6);
       things.addChild(s);
-      this.portals.push(s);
+      this.gates.push({ s, glow, x: p.x + p.w / 2, y: p.y + p.h / 2, dark: p.at === 'start' && !!L.boss, k: -1 });
     }
     for (const d of L.doors) {
       const s = this.put(art.piece('props_b', d.rule === 'crack' ? 1 : d.rule === 'boss' ? 2 : 0), 1);
@@ -463,11 +632,40 @@ export class Stage {
       this.pickups.push({ c, id: p.id, kind: p.kind, y: p.y });
     }
     for (const b of L.beams) {
-      const { mesh, group } = rayMesh(L.biome === 'foundry' ? [1, 0.45, 0.12] : [0.86, 0.66, 1], 86, b.len, b.vertical);
+      const metal = L.biome === 'foundry',
+        air = L.sdf.at(b.x, b.y - 24) > 20;
+      // Where the ground really is, not where the danger ends: that lies a little way inside the rock.
+      let deep = 40;
+      while (b.vertical && deep < b.len + 24 && L.sdf.at(b.x, b.y + deep) > 1) deep += 2;
+      const foot = !b.vertical || deep < b.len + 24,
+        len = foot && b.vertical ? deep + 1 : b.len;
+      const glow = this.glowAt(things, b.vertical ? b.x : b.x + b.len / 2, b.vertical ? b.y + len - 6 : b.y, metal ? 104 : 120, metal ? 0xff8a3c : pal.glow, 0);
+      const { mesh, group } = metal && b.vertical ? flowMesh([1, 0.47, 0.13], len, foot) : rayMesh(metal ? [1, 0.45, 0.12] : [0.86, 0.66, 1], 86, len, b.vertical, b.vertical ? 0 : 14, b.vertical ? 14 : 8);
       mesh.position.set(b.x, b.y);
-      this.over.addChild(mesh);
-      const glow = this.glowAt(things, b.vertical ? b.x : b.x + b.len / 2, b.vertical ? b.y + b.len - 8 : b.y, 120, pal.glow, 0);
-      this.beams.push({ group, glow });
+      // Nothing falls out of thin air: metal pours from a bell on its chain, light comes out of a crystal.
+      let from: Container | null = null,
+        mouth: Sprite | null = null;
+      if (b.vertical && air) {
+        from = new Container();
+        from.position.set(b.x, b.y);
+        if (metal) {
+          let up = 70;
+          while (up < b.y + 320 && L.sdf.at(b.x, b.y - up) > 0) up += 10;
+          const links = stripMesh(quad(-4.6, -up, 4.6, -80, [0, 0, 1, (up - 80) / 13.8]), art.t('chain'), [0.8, 0.78, 0.8]);
+          from.addChild(links);
+          const s = this.put(art.t('spout_foundry'), 84, 0.5, 0.83);
+          s.tint = 0xc9c3c6;
+          from.addChild(s);
+          mouth = this.glowAt(from, 0, -2, 62, 0xff8a3c, 0);
+        } else {
+          const s = this.put(art.piece('deco_spire', 3), 104, 0.5, 0.62);
+          mouth = this.glowAt(from, 0, 0, 84, 0xd9b4ff, 0);
+          from.addChild(s);
+        }
+        things.addChild(from);
+      }
+      things.addChild(mesh);
+      this.beams.push({ mesh, group, glow, from, mouth, foot, len });
     }
   }
 
@@ -484,7 +682,7 @@ export class Stage {
   }
   snap(a: { x: number; y: number }) {
     this.zoom = 1;
-    this.look = 0;
+    this.lookX = 0;
     this.anchorY = a.y;
     this.cam.z = this.cam.h / this.baseH;
     this.cam.x = a.x;
@@ -494,7 +692,7 @@ export class Stage {
   private clampCam() {
     const hw = this.viewW / 2,
       hh = this.viewH / 2;
-    this.cam.x = this.L.w < hw * 2 ? this.L.w / 2 : clamp(this.cam.x, hw, this.L.w - hw);
+    this.cam.x = this.L.w < hw * 2 ? this.L.w / 2 : clamp(this.cam.x, hw - PAST, this.L.w - hw);
     this.cam.y = clamp(this.cam.y, -260 + hh, Math.max(-260 + hh, this.L.h - hh));
   }
   shake(a: number, t = 0.25) {
@@ -502,6 +700,13 @@ export class Stage {
       this.shakeA = a;
       this.shakeT = Math.max(this.shakeT, t);
     }
+  }
+  /** A blow runs through the air. k is the push in shares of the frame height, r the reach in world units, lit the colour of its edge. */
+  bendAt(x: number, y: number, r = 420, k = 0.012, life = 0.5, lit = 0, wait = 0) {
+    const push = k * Math.min(1, this.shakeK);
+    if (push <= 0 && !lit) return;
+    this.waves.unshift({ x, y, t: -wait, life, r, k: push, lit });
+    this.waves.length = Math.min(3, this.waves.length);
   }
   kick(x: number, y: number) {
     this.kickX += x;
@@ -514,8 +719,8 @@ export class Stage {
     let wantH = this.baseH,
       tx = x,
       ty = y - 92;
-    this.look = damp(this.look, a.dead ? 0 : clamp(a.face * 62 + a.vx * 0.24, -170, 170), 2.1, dt);
-    tx += this.look;
+    this.lookX = damp(this.lookX, a.dead ? 0 : clamp(a.face * 62 + a.vx * 0.24, -170, 170), 2.1, dt);
+    tx += this.lookX;
     // Rooms breathe: the camera only climbs or sinks once the cat has really changed height.
     if (a.ground || a.wall !== 0 || a.draft || Math.abs(y - this.anchorY) > 120) this.anchorY = damp(this.anchorY, a.ground ? y : y - Math.sign(y - this.anchorY) * 60 * (a.wall || a.draft ? 0 : 1), a.ground ? 5.5 : 7, dt);
     // Over broad ground there is nothing to see below, so the frame gives that room to the sky instead.
@@ -544,10 +749,41 @@ export class Stage {
     void this.camVY;
   }
 
+  /** Puts the frame somewhere at once. */
+  look(x: number, y: number) {
+    this.snap({ x, y: y + 60 });
+  }
+  /** Lets the frame ride along with something other than the cat. */
+  carry(x: number, y: number, dt: number, rate = 9) {
+    this.zoom = damp(this.zoom, 1, 2.6, dt);
+    this.zoomPulse = damp(this.zoomPulse, 0, 7, dt);
+    this.cam.z = this.cam.h / (this.baseH * this.zoom);
+    this.cam.x = damp(this.cam.x, x, rate, dt);
+    this.cam.y = damp(this.cam.y, y - this.lift, rate, dt);
+    this.anchorY = y;
+    this.lookX = 0;
+    this.clampCam();
+  }
+
   screen(x: number, y: number): [number, number] {
     return [(x - this.cam.x) * this.cam.z + this.cam.w / 2, (y - this.cam.y) * this.cam.z + this.cam.h / 2];
   }
 
+  /** How low on the screen the cats stand, or will stand once they have landed, from 0 at the top to 1. */
+  lowness(sim: Sim) {
+    let low = 0;
+    for (const a of sim.actors) {
+      let y = a.y;
+      for (let i = 0; i < 12 && y < a.y + 420; i++) {
+        const d = sim.L.sdf.at(a.x, y);
+        if (d < 24) break;
+        y += Math.max(8, d - 17);
+      }
+      low = Math.max(low, this.screen(0, y < a.y + 420 ? y : a.y)[1] / this.cam.h);
+    }
+    return low;
+  }
+  /** A splash of the given height in pixels. */
   ripple(x: number, v: number) {
     this.ripples.set([x, 0, 0.001, v], this.ripI * 4);
     this.ripI = (this.ripI + 1) % 4;
@@ -566,13 +802,15 @@ export class Stage {
     light.uniforms.uTime = t;
     if (lead) {
       const a0 = sim.actors[0];
-      light.uniforms.uL0.set([lead.x, lead.y - 8, a0.dashT > 0 ? 360 : 290, a0.dead ? 0 : 1 - this.hush * 0.5]);
+      light.uniforms.uL0.set([lead.x, lead.y - 8, a0.dashT > 0 ? 360 : 290, a0.dead ? 0 : (1 - this.hush * 0.5) * (1 - this.shade)]);
       const p = light.uniforms.uPush as Float32Array;
       p.set([lead.x, lead.y + 8, a0.vx, 74]);
     }
     // shake and kicks are layered on top of the followed position
     this.shakeT = Math.max(0, this.shakeT - dt);
     const sh = this.shakeT > 0 ? this.shakeA * this.shakeK * Math.min(1, this.shakeT * 6) : 0;
+    for (const w of this.waves) w.t += dt;
+    if (this.waves.length) this.waves = this.waves.filter((w) => w.t < w.life);
     this.kickX = damp(this.kickX, 0, 15, dt);
     this.kickY = damp(this.kickY, 0, 15, dt);
     const ox = Math.sin(t * 91) * sh + this.kickX,
@@ -587,20 +825,25 @@ export class Stage {
     this.layers(cx, cy, hw, hh, t);
     this.mechanisms(sim, g, t, lead);
     this.creatures.frame(sim, g, dt);
-    sim.actors.forEach((a, i) => this.cats[i]?.frame(a, posed[i] ?? a, g, dt));
+    this.stir(dt, t, cx, cy, hw, hh, lead, sim.actors[0]?.vx ?? 0, sim.bossOn || (!!lead && sim.enemies.some((e) => e.hp > 0 && Math.hypot(e.x - lead.x, e.y - lead.y) < 250)));
+    const gl = this.guide.root.visible ? this.guide : null;
+    if (lead) {
+      this.guide.beside.x = lead.x;
+      this.guide.beside.y = lead.y - 14;
+    }
+    const big = sim.boss && sim.boss.hp > 0 && this.creatures.shown > 0.5 ? sim.boss : null;
+    sim.actors.forEach((a, i) => {
+      // The warm light on its fur comes from its companion: the drop of light, or in the last hall the golden self beside it.
+      const lamp = gl ?? (i && this.cats[0]?.spirit && !sim.actors[0].dead ? (posed[0] ?? null) : null);
+      const p = posed[i] ?? a,
+        v = this.cats[i];
+      if (!v) return;
+      v.before = big ? clamp(1.75 - Math.hypot((p.x - big.x) / (big.rx * 1.3), (p.y - big.y) / (big.ry * 1.3)), 0, 1) : 0;
+      v.frame(a, p, g, dt, lamp);
+    });
     this.liquid(sim, cx, cy, hw, hh, dt);
     this.air(dt, cx, cy, hw, hh);
     this.fx.step(g);
-    // light that waits at the next place to go
-    const w = L.path[Math.min(L.path.length - 1, sim.way + 1)];
-    this.wispA = damp(this.wispA, this.wispOn ? 1 : 0, 2.4, dt);
-    if (w) {
-      this.wisp.position.set(damp(this.wisp.x, w[0], 2, dt), damp(this.wisp.y, w[1] - 26 + Math.sin(t * 2.1) * 9, 2, dt));
-      this.wisp.scale.set(0.62 + Math.sin(t * 3.4) * 0.07);
-      this.wisp.tint = 0xfff0b8;
-      this.wisp.alpha = this.wispA * 0.95;
-      if (this.wispA > 0.4 && Math.random() < dt * 9) this.fx.put('dot', this.wisp.x, this.wisp.y, { vx: (Math.random() - 0.5) * 30, vy: 24, life: 0.9, s0: 0.24, s1: 0, tint: 0xffe9a8 });
-    }
     // aiming the resonance
     this.aim.clear();
     const a = sim.actors[0];
@@ -621,6 +864,34 @@ export class Stage {
       this.aim.arc(bx, by, 49, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left).stroke({ color: 0xffffff, width: 3, alpha: 0.85 });
     }
   }
+  /** Everything that answers to the light: flowers, drops, and the wave that wakes a region. */
+  private stir(dt: number, t: number, cx: number, cy: number, hw: number, hh: number, lead: { x: number; y: number }, vx: number, fight: boolean) {
+    const w = this.wake;
+    if (w.on && w.r < 9e4) {
+      w.r += dt * (210 + w.r * 0.8);
+      this.flora.wave(w.x, w.y, w.r);
+      if (Math.random() < dt * 50) {
+        const a = Math.random() * Math.PI * 2;
+        const x = w.x + Math.cos(a) * w.r,
+          y = w.y + Math.sin(a) * w.r;
+        if (Math.abs(x - cx) < hw && Math.abs(y - cy) < hh) this.fx.put('petal', x, y, { vx: Math.cos(a) * 120, vy: Math.sin(a) * 120 - 40, drag: 1.4, vr: 3, life: 1.6, s0: 0.6, s1: 0.1, tint: this.pal.spark });
+      }
+      if (w.r > Math.max(this.L.w, this.L.h) * 1.2) w.r = 1e5;
+    }
+    light.uniforms.uWake.set([w.x, w.y, w.r, w.on ? w.k : 0]);
+    light.uniforms.uFar.set([w.x - cx, w.y - cy, w.r, w.on ? w.k : 0]);
+    this.dawn = damp(this.dawn, w.on ? 1 : 0, w.r > 9e4 && this.dawn < 0.01 ? 60 : 0.8, dt);
+    this.flora.frame(dt, t, { x: lead?.x ?? 0, y: lead?.y ?? 0, vx }, { x: cx, y: cy }, hw, hh);
+    this.drops.frame(dt, t, { x: cx, y: cy }, hw, hh, fight);
+    this.shade = damp(this.shade, this.shadeTo, 1.7, dt);
+    const d = this.dusk;
+    d.visible = this.shade > 0.004;
+    if (!d.visible) return;
+    d.alpha = this.shade;
+    d.position.set(clamp(this.guide.x, cx - hw, cx + hw), clamp(this.guide.y, cy - hh, cy + hh));
+    d.width = d.height = Math.max(hw, hh) * 4.4;
+  }
+  private dawn = 0;
   bashAt(sim: Sim, a: Actor): [number, number] {
     if (a.bashK === 0) return sim.L.lanterns[a.bashI] as [number, number];
     const o = a.bashK === 1 ? sim.shots[a.bashI] : sim.enemies[a.bashI];
@@ -648,7 +919,7 @@ export class Stage {
     this.shaftBits.forEach((b, i) => {
       const x = (((i * 311 - cx * 0.36) % span) + span) % span;
       b.s.position.set(x - hw - 250, -hh - 120);
-      b.s.alpha = b.a * (0.55 + 0.45 * Math.sin(t * 0.42 + b.ph));
+      b.s.alpha = b.a * (0.55 + 0.45 * Math.sin(t * 0.42 + b.ph)) * (1 + this.dawn * 0.8);
     });
     for (const f of this.fgBits) {
       const x = (f.x - cx) * f.par;
@@ -674,6 +945,18 @@ export class Stage {
         if (gone && back > 0) v.s.y = 0;
       } else if (p.kind === 'branch') v.c.rotation = Math.sin(t * 0.8 + p.x) * 0.006;
     });
+    for (const q of this.gates) {
+      const open = !q.dark || this.awake(q.x, q.y);
+      if (open && q.dark && q.k === 0) {
+        this.fx.burst('petal', q.x, q.y, 14, 170, { drag: 1.6, g: -20, vr: 3, life: 1.8, s0: 0.55, s1: 0.1, tint: this.pal.spark });
+        this.fx.put('ring', q.x, q.y, { s0: 0.4, s1: 2.6, life: 0.9, a: 0.6, tint: this.pal.spark });
+      }
+      q.k = q.k < 0 ? +open : open ? Math.min(1, q.k + g * 0.9) : 0;
+      const e = q.k * q.k * (3 - 2 * q.k);
+      q.glow.alpha = 0.07 + e * (0.6 + Math.sin(t * 1.3 + q.x) * 0.06);
+      const v = Math.round(255 * (0.46 + 0.54 * e));
+      q.s.tint = (v << 16) | (v << 8) | Math.min(255, Math.round(v * (1.12 - 0.12 * e)));
+    }
     this.lotus.forEach((l) => {
       l.v += (-l.sq * 260 - l.v * 11) * g;
       l.sq += l.v * g;
@@ -730,9 +1013,22 @@ export class Stage {
         left = sim.beamLeft(i);
       b.group.uniforms.uOn = damp(b.group.uniforms.uOn as number, on ? 1 : 0, on ? 30 : 16, g);
       b.group.uniforms.uCharge = on ? 0 : clamp(1 - left / 0.5, 0, 1);
-      b.glow.alpha = (b.group.uniforms.uOn as number) * 0.7;
+      const lit = b.group.uniforms.uOn as number;
+      b.glow.alpha = lit * (b.foot ? 0.7 : 0.15);
+      const q = L.beams[i];
+      if (Math.abs(q.x - this.cam.x) > this.viewW / 2 + 300) return;
+      if (b.mouth) b.mouth.alpha = 0.16 + Math.max(lit * 0.7, (b.group.uniforms.uCharge as number) * 0.6);
+      if (b.from) {
+        if (L.biome === 'foundry') b.from.rotation = Math.sin(t * 0.9 + q.x) * 0.012 * (1 - lit * 0.6);
+        else b.from.y = q.y + Math.sin(t * 1.3 + q.x) * 2.5;
+      }
+      if (L.biome === 'foundry' && q.vertical) {
+        // It splashes where it lands, and what splashes falls back.
+        if (lit > 0.5 && b.foot && Math.random() < g * 38) this.fx.put('dot', q.x + (Math.random() - 0.5) * 26, q.y + b.len - 5, { add: false, vx: (Math.random() - 0.5) * 280, vy: -90 - Math.random() * 230, g: 820, life: 0.5 + Math.random() * 0.3, s0: 0.12 + Math.random() * 0.14, s1: 0.04, tint: Math.random() < 0.4 ? 0xffc063 : 0xf57a28 });
+        if (lit > 0.5 && Math.random() < g * 5) this.fx.put('smoke', q.x + (Math.random() - 0.5) * 44, q.y + b.len - 12, { add: false, vx: (Math.random() - 0.5) * 30, vy: -44 - Math.random() * 30, life: 1.5, s0: 0.2, s1: 0.8, a: 0.17, tint: 0x9a8f96 });
+        return;
+      }
       if (on && Math.random() < g * 16) {
-        const q = L.beams[i];
         const u = Math.random() * q.len;
         this.fx.put('spark', q.vertical ? q.x : q.x + u, q.vertical ? q.y + u : q.y, { vx: q.vertical ? (Math.random() - 0.5) * 240 : 0, vy: q.vertical ? 0 : (Math.random() - 0.5) * 240, aim: true, life: 0.22, s0: 0.3, s1: 0.1, tint: this.pal.glow });
       }
@@ -750,24 +1046,56 @@ export class Stage {
         b = Math.min(x1, cx + hw + 20);
       l.mesh.visible = y - 60 < cy + hh && a < b;
       if (!l.mesh.visible) return;
-      const top = y - (this.pal.mist && l !== this.flood ? 150 : 34);
+      const top = y - (this.pal.mist && l !== this.flood ? 150 : 48);
       setQuad(l.mesh.geometry, a, top, b, Math.max(top + 10, cy + hh + 30), [0, top - y, 1, Math.max(top + 10, cy + hh + 30) - y]);
       (l.group.uniforms.uRip as Float32Array).set(this.ripples);
+      (l.group.uniforms.uBody as Float32Array).set(l === this.flood ? this.breach : [0, 1, 0, 0]);
       l.group.update();
     };
     for (const l of this.liquids) show(l, l.y, l.x, l.x + l.w);
     if (this.flood) {
       if (sim.L.rise) {
         this.floodY = sim.riseOn ? sim.riseY : damp(this.floodY, (sim.L.rise.y0 ?? 0) + 700, 0.7, dt);
-        if (sim.riseOn) show(this.flood, this.floodY, sim.L.rise.trigger - 700, sim.L.w);
-        else if (this.floodY < sim.L.rise.y0 + 400) show(this.flood, this.floodY, sim.L.rise.trigger - 700, sim.L.w);
+        // Water knows no edge: wherever the frame looks, it stands at the same height.
+        (this.flood.group.uniforms.uGrid as Float32Array)[2] = 1;
+        if (sim.riseOn || this.floodY < sim.L.rise.y0 + 400) show(this.flood, this.floodY, -400, sim.L.w + 400);
         else this.flood.mesh.visible = false;
       }
       const b = sim.boss;
-      if (b?.k === 'leviathan' && sim.bossOn && b.hp > 0 && b.water > 0) show(this.flood, b.water, sim.L.boss!.x0 - 60, sim.L.boss!.x1 + 60);
+      if (b?.k === 'leviathan') {
+        const A = sim.L.boss!;
+        const on = sim.bossOn && b.hp > 0;
+        // It wells up from below when the guardian comes and drains away when it falls.
+        this.bossY = damp(this.bossY > 9e4 ? A.floor + 520 : this.bossY, on ? (b.water > 0 ? b.water : A.floor + 70) : A.floor + 520, on ? (b.st === 0 ? 5 : 40) : 1.6, dt);
+        // How much of it stands in the surface: nothing when it is wholly above or wholly below.
+        const cut = clamp((168 - Math.abs(this.bossY - (b.y + 62))) / 70, 0, 1) * (b.hp > 0 ? 1 : 0);
+        this.breach[2] = damp(this.breach[2], cut, 12, dt);
+        this.breach[0] = b.x;
+        this.breach[1] = 122;
+        if (this.breach[2] > 0.2 && this.bossY < cy + hh + 40) {
+          const v = 0.4 + Math.min(1.6, Math.hypot(b.vx, b.vy) / 260);
+          if (Math.random() < dt * 34 * this.breach[2] * v) {
+            const side = Math.random() < 0.5 ? -1 : 1;
+            this.fx.put('drop', b.x + side * (90 + Math.random() * 60), this.bossY - 2, { vx: side * (30 + Math.random() * 130), vy: -70 - Math.random() * 190 * v, g: 900, aim: true, life: 0.6, s0: 0.3, s1: 0.14, a: 0.9, tint: 0xd2fbff });
+          }
+          if (Math.random() < dt * 9 * this.breach[2]) this.fx.put('smoke', b.x + (Math.random() - 0.5) * 260, this.bossY - 8, { add: false, vx: (Math.random() - 0.5) * 60, vy: -18, life: 1.3, s0: 0.24, s1: 0.7, a: 0.2, tint: 0xcdf4f4 });
+          if ((this.breach[3] -= dt) < 0) {
+            this.breach[3] = 0.42;
+            this.ripple(b.x + (this.ripI % 2 ? 90 : -90), 9 + 7 * v);
+          }
+        }
+        if (on || this.bossY < A.floor + 500) {
+          // The lake lies in front of the arena, so its rock stands in it.
+          (this.flood.group.uniforms.uGrid as Float32Array)[2] = 0;
+          show(this.flood, this.bossY, -400, sim.L.w + 400);
+        }
+      }
     }
   }
+  /** The guardian of the water in its surface: where, half its width, how much of it, time to the next wave. */
+  private breach = [0, 1, 0, 0];
   private floodY = 1e5;
+  private bossY = 1e5;
 
   private air(dt: number, cx: number, cy: number, hw: number, hh: number) {
     this.motes += dt * (this.L.biome === 'foundry' ? 20 : 13);

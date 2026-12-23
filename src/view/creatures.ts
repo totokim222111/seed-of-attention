@@ -1,9 +1,10 @@
-import { Container, Graphics, Mesh, MeshPlane, Sprite, Texture, type UniformGroup } from 'pixi.js';
+import { Container, Mesh, MeshPlane, Sprite, Texture, type UniformGroup } from 'pixi.js';
 import { clamp, damp, lerp } from '../core/math';
 import type { BossKind, EnemyKind } from '../core/level';
 import { BASH_R, type Enemy, type Shot, type Sim } from '../core/sim';
 import type { Boss } from '../core/boss';
 import { stamp } from './fx';
+import { Omens } from './omens';
 import { rayMesh } from './shaders';
 import type { Stage } from './stage';
 
@@ -21,40 +22,53 @@ interface ShotView {
   c: Container; a: Sprite; b: Sprite; ring: Sprite;
 }
 const BOSS_H: Record<BossKind, number> = { husk: 250, leviathan: 370, archon: 310, heart: 330, oracle: 330 };
+/** How much added light a guardian's own colours can bear before its drawing burns away. Pale ones take a stain instead. */
+const PALE: Record<BossKind, number> = { husk: 0.3, leviathan: 0.8, archon: 0.5, heart: 0.8, oracle: 0.36 };
+const stain = (k: number) => (255 << 16) | (Math.round(lerp(255, 128, k)) << 8) | Math.round(lerp(255, 146, k));
 
 export class Creatures {
   private foes: FoeView[] = [];
   private pool: ShotView[] = [];
   private rays: { mesh: Mesh<any, any>; group: UniformGroup }[] = [];
-  private draw = new Graphics();
+  private omens!: Omens;
   private bossC: Container | null = null;
   private body: MeshPlane | null = null;
   private hot: Mesh<any, any> | null = null;
   private base = new Float32Array(0);
   private bossGlow: Sprite | null = null;
+  /** A soft dark behind the guardian. It parts the body from the forest and lies on the ground as its shadow. */
+  private bossShade: Sprite | null = null;
+  private sign = 0;
   private shell: Sprite | null = null;
   private pose = { sx: 1, sy: 1, rot: 0, dir: -1, open: 0, shake: 0, lift: 0 };
   private t = 0;
   bossGone = 0;
+  /** The guardian sinks back into the dark while the light carries a fallen cat home. */
+  leave = false;
+  private left = 0;
+  /** The guardian has made its entrance. */
+  private came = false;
+  /** Told at the instant a guardian arrives with its full weight. */
+  onArrive: ((b: Boss) => void) | null = null;
   constructor(readonly stage: Stage) {}
 
   clear() {
     this.foes = [];
     this.pool = [];
     this.rays = [];
-    this.bossC = this.body = this.hot = this.bossGlow = this.shell = null;
-    this.bossGone = 0;
-    this.draw = new Graphics();
+    this.bossC = this.body = this.hot = this.bossGlow = this.bossShade = this.shell = null;
+    this.bossGone = this.sign = 0;
+    this.leave = false;
+    this.left = 0;
+    this.came = false;
   }
   load(sim: Sim) {
     const { stage } = this;
-    const { art, life, over } = stage;
+    const { over } = stage;
     if (sim.boss) this.loadBoss(sim.boss);
     for (const e of sim.enemies) this.foes.push(this.addFoe(e));
-    this.draw.blendMode = 'add';
-    over.addChild(this.draw);
-    void art;
-    void life;
+    this.omens = new Omens(stage);
+    over.addChild(this.omens.root);
   }
   private addFoe(e: Enemy): FoeView {
     const { art, life, pal } = this.stage;
@@ -105,8 +119,13 @@ export class Creatures {
     const glow = new Sprite(stamp('glow'));
     glow.anchor.set(0.5);
     glow.blendMode = 'add';
-    glow.scale.set(5.2);
+    glow.scale.set(4.4);
     glow.alpha = 0.3;
+    const shade = new Sprite(stamp('glow'));
+    shade.anchor.set(0.5);
+    shade.tint = 0x010f16;
+    shade.scale.set((BOSS_H[b.k] / 64) * 1.5, (BOSS_H[b.k] / 64) * 1.25);
+    shade.alpha = 0.66;
     const shell = new Sprite(stamp('claw'));
     shell.anchor.set(0.375, 0.5);
     shell.blendMode = 'add';
@@ -115,12 +134,17 @@ export class Creatures {
     this.body = body;
     this.hot = hot;
     this.bossGlow = glow;
+    this.bossShade = shade;
     this.shell = shell;
-    c.addChild(glow, body, hot, shell);
+    c.addChild(shade, glow, body, hot, shell);
     life.addChild(c);
     this.pose.dir = b.dir;
   }
 
+  /** How much of the guardian can be seen right now. */
+  get shown() {
+    return this.bossC?.visible ? this.bossC.alpha : 0;
+  }
   react(id: number, power: number) {
     const f = this.foes[id];
     if (f) f.v += power;
@@ -128,10 +152,11 @@ export class Creatures {
 
   frame(sim: Sim, g: number, dt: number) {
     this.t += g;
-    this.draw.clear();
+    this.omens.begin();
     sim.enemies.forEach((e, i) => this.foe(sim, e, this.foes[i], g));
     if (sim.boss) this.boss(sim, sim.boss, g, dt);
     this.shots(sim, g);
+    this.omens.end(g);
   }
 
   private foe(sim: Sim, e: Enemy, f: FoeView, g: number) {
@@ -222,7 +247,8 @@ export class Creatures {
     const t = this.t;
     const dead = b.hp <= 0;
     if (dead) this.bossGone = Math.min(1, this.bossGone + dt * 0.42);
-    c.visible = this.bossGone < 1;
+    // Until someone steps into its place it is nowhere to be seen, not even through the rock.
+    c.visible = this.bossGone < 1 && (b.st !== 0 || sim.bossOn || this.leave);
     if (!c.visible) return;
     let sx = 1,
       sy = 1,
@@ -347,14 +373,21 @@ export class Creatures {
     const jx = Math.sin(t * 77) * p.shake,
       jy = Math.cos(t * 63) * p.shake * 0.6;
     const oy = b.k === 'husk' ? -44 : b.k === 'leviathan' ? 62 : b.k === 'heart' ? -56 : -14;
-    c.position.set(b.x + jx, b.y + oy - p.lift + jy + (dead ? this.bossGone * 40 : 0));
-    c.rotation = p.rot;
-    c.alpha = dead ? 1 - this.bossGone ** 2 : b.st === 0 ? clamp(1 - b.t / 1.2, 0, 1) : 1;
-    hot.alpha = b.hit > 0 ? 0.34 : dead ? 0.3 + 0.2 * Math.sin(t * 8) : wind ? 0.12 + 0.12 * Math.sin(t * 26) : damp(hot.alpha, 0, 16, g);
-    hot.tint = b.hit > 0 || dead ? 0xffffff : HURT;
+    const come = b.st === 0 && !dead ? this.arrive(b, g) : null;
+    c.position.set(b.x + jx, b.y + oy - p.lift + jy + (dead ? this.bossGone * 40 : 0) + (come?.y ?? 0));
+    c.rotation = p.rot + (come?.rot ?? 0);
+    c.scale.set(come?.k ?? 1);
+    this.left = this.leave ? Math.min(1, this.left + dt * 3.4) : 0;
+    c.alpha = (dead ? 1 - this.bossGone ** 2 : (come?.a ?? 1)) * (1 - this.left);
+    const pale = PALE[b.k];
+    this.sign = damp(this.sign, wind && !dead ? 0.62 + 0.38 * Math.sin(t * 26) : 0, 22, g);
+    body.tint = come?.tint ?? stain(this.sign * (1 - pale * 0.6));
+    hot.alpha = come && come.hot > 0 ? come.hot * (0.4 + pale * 0.6) : b.hit > 0 ? 0.2 * pale : dead ? 0.1 + 0.06 * Math.sin(t * 8) + this.bossGone * 0.55 : wind ? this.sign * 0.22 * pale : damp(hot.alpha, 0, 16, g);
+    hot.tint = b.hit > 0 || dead || come ? 0xffffff : HURT;
     const gl = this.bossGlow!;
     gl.tint = p.open > 0.3 ? GOLD : wind ? HURT : this.stage.pal.glow;
-    gl.alpha = 0.26 + p.open * 0.5 + (wind ? 0.14 : 0);
+    gl.alpha = (0.24 + p.open * 0.2 + (wind ? 0.14 : 0)) * (come?.glow ?? 1);
+    this.bossShade!.rotation = -c.rotation;
     if (p.open > 0.4 && Math.random() < dt * 26) this.stage.fx.put('dot', b.x + (Math.random() - 0.5) * b.rx * 1.6, b.y + (Math.random() - 0.5) * b.ry * 1.4, { vy: -70, life: 0.9, s0: 0.34, s1: 0, tint: GOLD });
     const sh = this.shell!;
     const mem = b.k === 'husk' && b.mem !== 0;
@@ -362,29 +395,79 @@ export class Creatures {
     sh.scale.set(1.12, 1.12);
     sh.rotation = -p.rot + (b.mem === 2 ? -Math.PI / 2 : b.mem < 0 ? Math.PI : 0);
     sh.position.set(b.mem === 2 ? 0 : b.mem * 26, 14);
-    if (dead && Math.random() < dt * 60) {
+    if (dead && Math.random() < dt * 46) {
       const x = b.x + (Math.random() - 0.5) * b.rx * 2.2,
         y = b.y + (Math.random() - 0.5) * b.ry * 2;
-      this.stage.fx.put('glow', x, y, { vy: -80 - Math.random() * 120, life: 1.2, s0: 0.5, s1: 0, tint: Math.random() < 0.5 ? 0xffffff : GOLD });
+      this.stage.fx.put('glow', x, y, { vy: -80 - Math.random() * 120, life: 1.2, s0: 0.36, s1: 0, a: 0.7, tint: Math.random() < 0.5 ? this.stage.pal.glow : GOLD });
       this.stage.fx.put('petal', x, y, { add: false, vx: (Math.random() - 0.5) * 160, vy: -90, g: 60, sway: 40, life: 2, s0: 0.6, s1: 0.2, vr: 3, tint: 0xf5fff8 });
     }
     // where the leviathan will cut across, where the moth will land, how the shell will run
-    if (b.st === 2 && b.k === 'leviathan') this.lane(b.ty, b.dir);
-    if (b.st === 5 && b.k === 'archon') this.mark(b.tx, sim.L.boss!.floor, 74, 1 - b.t / 0.8);
-    if (b.st === 8 && b.k === 'leviathan') for (let i = -3; i <= 3; i++) this.mark(b.tx + i * 190, sim.L.boss!.floor, 46, 1 - b.t / 0.85);
+    const A = sim.L.boss!;
+    if (b.st === 2 && b.k === 'leviathan') this.omens.lane(b.ty, 52, b.dir, 1 - b.t / 0.92);
+    if (b.st === 5 && b.k === 'archon') this.omens.mark(b.tx, A.floor, 74, 1 - b.t / 0.8);
+    if (b.st === 8 && b.k === 'leviathan')
+      for (let i = -3; i <= 3; i++) {
+        const x = b.tx + i * 190;
+        if (x > A.x0 + 20 && x < A.x1 - 20) this.omens.mark(x, A.floor, 46, 0.55 * (1 - b.t / 0.85));
+      }
   }
-  private lane(y: number, dir: number) {
-    const { cam, viewW } = this.stage;
-    const n = 14;
-    for (let i = 0; i < n; i++) {
-      const u = ((i / n + this.t * 0.9 * dir) % 1 + 1) % 1;
-      const x = cam.x - viewW / 2 + u * viewW;
-      this.draw.moveTo(x, y - 20).lineTo(x + 26 * dir, y).lineTo(x, y + 20).stroke({ color: HURT, width: 5, alpha: 0.5, cap: 'round', join: 'round' });
+  /** Nobody simply appears. Each guardian comes the way it fights, in the second and a half before its first move. */
+  private arrive(b: Boss, g: number) {
+    const u = clamp(1 - b.t / 1.5, 0, 1);
+    const { fx } = this.stage;
+    const o = { y: 0, rot: 0, a: 1, k: 1, tint: 0xffffff, hot: 0, glow: 1 };
+    const land = (at: number) => {
+      if (u < at || this.came) return;
+      this.came = true;
+      this.onArrive?.(b);
+    };
+    const since = (at: number) => clamp((u - at) / 0.22, 0, 1);
+    if (b.k === 'husk') {
+      const f = clamp(u / 0.4, 0, 1);
+      o.y = -820 * (1 - f * f);
+      o.rot = 0.34 * b.dir * (1 - f);
+      if (f >= 1 && !this.came) {
+        this.pose.sy = 0.66;
+        this.pose.sx = 1.24;
+      }
+      land(0.4);
+      if (u > 0.62) this.pose.shake = 3 * (1 - u) * 2.4;
+    } else if (b.k === 'leviathan') {
+      const f = clamp((u - 0.12) / 0.84, 0, 1);
+      o.y = 150 - 520 * Math.sin(Math.PI * f) ** 0.8 - 150 * f;
+      o.rot = b.dir * lerp(-0.7, 0.9, f);
+      land(0.16);
+      if (f > 0 && f < 1 && Math.random() < g * 90) fx.put('drop', b.x + (Math.random() - 0.5) * 220, b.y + o.y + (Math.random() - 0.5) * 160, { vx: (Math.random() - 0.5) * 160, vy: -60 - Math.random() * 160, g: 1000, aim: true, life: 0.8, s0: 0.42, s1: 0.2, a: 0.9, tint: 0xd2fbff });
+    } else if (b.k === 'archon') {
+      const f = 1 - (1 - clamp(u / 0.72, 0, 1)) ** 3;
+      o.y = -640 * (1 - f);
+      o.a = clamp(u * 6, 0, 1);
+      o.rot = Math.sin(u * 7) * 0.1 * (1 - f);
+      if (Math.random() < g * 70) fx.put('leaf', b.x + (Math.random() - 0.5) * 420, b.y + o.y - 40 + Math.random() * 200, { add: false, vx: (Math.random() - 0.5) * 220, vy: 80 + Math.random() * 160, sway: 60, vr: 4, life: 1.6, s0: 0.5, s1: 0.3, tint: [0xd8c25a, 0x9fb65c, 0xe2a24e][(Math.random() * 3) | 0] });
+      land(0.66);
+    } else if (b.k === 'heart') {
+      // It stood here all along, cold. Then the first beat.
+      const lit = since(0.42);
+      const v = Math.round(lerp(34, 255, lit));
+      o.tint = (v << 16) | (Math.round(lerp(26, 255, lit)) << 8) | Math.round(lerp(36, 255, lit));
+      o.a = clamp(u * 7, 0, 1);
+      o.hot = u > 0.42 ? 0.75 * (1 - clamp((u - 0.42) / 0.3, 0, 1)) : 0;
+      o.glow = lit * 1.6;
+      if (u > 0.2 && u < 0.42 && Math.random() < g * 80) fx.put('dot', b.x + (Math.random() - 0.5) * 300, b.y + 60, { vx: 0, vy: -120, life: 0.6, s0: 0.3, s1: 0, tint: 0xffa04e });
+      land(0.42);
+    } else {
+      const f = clamp(u / 0.66, 0, 1);
+      o.a = f * f;
+      o.k = lerp(0.62, 1, 1 - (1 - f) ** 3);
+      o.hot = 0.7 * (1 - clamp((u - 0.6) / 0.3, 0, 1)) * f;
+      if (f < 1 && Math.random() < g * 160) {
+        const q = Math.random() * Math.PI * 2,
+          r = 260 + Math.random() * 180;
+        fx.put('spark', b.x + Math.cos(q) * r, b.y + Math.sin(q) * r, { vx: -Math.cos(q) * r * 2.2, vy: -Math.sin(q) * r * 2.2, aim: true, life: 0.42, s0: 0.7, s1: 0.2, tint: 0xfff0cc });
+      }
+      land(0.66);
     }
-  }
-  private mark(x: number, y: number, r: number, u: number) {
-    this.draw.ellipse(x, y - 4, r * lerp(1.7, 1, clamp(u, 0, 1)), 11).stroke({ color: HURT, width: 3.5, alpha: 0.85 });
-    this.draw.ellipse(x, y - 4, r * 0.86, 8).fill({ color: HURT, alpha: 0.12 + 0.3 * clamp(u, 0, 1) });
+    return o;
   }
 
   private view(i: number): ShotView {
@@ -419,11 +502,10 @@ export class Creatures {
   }
 
   private shots(sim: Sim, g: number) {
-    const { fx, art } = this.stage;
+    const { fx } = this.stage;
     let n = 0,
       ray = 0;
     const a = sim.actors[0];
-    const D = this.draw;
     for (const s of sim.shots) {
       if (s.k === 5) {
         let r = this.rays[ray];
@@ -439,28 +521,7 @@ export class Creatures {
         if (Math.random() < g * 40) fx.put('spark', s.x, s.ty + Math.random() * len, { vx: -Math.sign(s.vx) * 260, vy: (Math.random() - 0.5) * 80, aim: true, life: 0.35, s0: 0.5, s1: 0.1, tint: HURT });
         continue;
       }
-      if (s.k === 6) {
-        const r = s.t * s.tx;
-        const al = clamp(s.life, 0, 1);
-        D.circle(s.x, s.y, r).stroke({ color: HURT, width: 22, alpha: 0.26 * al });
-        D.circle(s.x, s.y, r).stroke({ color: 0xffdfe4, width: 5, alpha: 0.95 * al });
-        continue;
-      }
-      if (s.k === 7) {
-        const u = clamp(s.t / s.tx, 0, 1);
-        if (s.t < s.tx) {
-          D.circle(s.x, s.y, s.r * lerp(2.5, 1, u)).stroke({ color: HURT, width: 3, alpha: 0.4 + 0.5 * u });
-          D.circle(s.x, s.y, s.r).stroke({ color: 0xffc2cd, width: 2, alpha: 0.7 });
-          D.circle(s.x, s.y, s.r * u).fill({ color: HURT, alpha: 0.26 });
-        } else {
-          const q = clamp((s.t - s.tx) / 0.22, 0, 1);
-          const w = s.r * (1.5 - q);
-          D.rect(s.x - w, s.y - 900, w * 2, 900 + s.r).fill({ color: HURT, alpha: 0.5 * (1 - q) });
-          D.rect(s.x - w * 0.4, s.y - 900, w * 0.8, 900 + s.r).fill({ color: 0xffffff, alpha: 0.9 * (1 - q) });
-          D.ellipse(s.x, s.y + s.r * 0.6, s.r * (1.2 + q * 1.4), 16).fill({ color: 0xffd9e0, alpha: 0.6 * (1 - q) });
-        }
-        continue;
-      }
+      if (this.omens.shot(s, sim)) continue;
       const v = this.view(n++);
       v.ring.alpha = 0;
       const mine = s.own === 1;
@@ -473,7 +534,7 @@ export class Creatures {
         this.set(v, s, HURT, stamp('shard'), 0xf6e8e4, s.r * 1.25, s.t * 5 + s.x);
         v.a.alpha = 0.5;
         const boss = sim.L.boss;
-        if (boss) this.mark(s.x, boss.floor, s.r * 1.2, clamp((s.y - boss.ceil) / (boss.floor - boss.ceil), 0, 1));
+        if (boss) this.omens.mark(s.x, boss.floor, s.r * 1.2, clamp((s.y - boss.ceil) / (boss.floor - boss.ceil), 0, 1));
       } else {
         const gold = s.k === 4;
         const tint = mine ? MINE : gold ? GOLD : s.k === 0 ? 0xd4ff7a : 0xff86b4;
@@ -487,6 +548,5 @@ export class Creatures {
     }
     for (let i = n; i < this.pool.length; i++) this.pool[i].c.visible = false;
     for (let i = ray; i < this.rays.length; i++) this.rays[i].mesh.visible = false;
-    void art;
   }
 }

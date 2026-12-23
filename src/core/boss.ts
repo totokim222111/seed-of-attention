@@ -228,7 +228,8 @@ function leviathan(s: Sim, b: Boss, A: Arena, ax: number, ay: number) {
       const step = 190;
       for (let i = -3; i <= 3; i++) {
         const x = b.tx + i * step;
-        if (x > A.x0 + 20 && x < A.x1 - 20) s.shot(7, x, A.floor - 90, 0, 0, 0.7, 0, 46, 0.42);
+        // Reaches from the ground up to a good jump: stand between two of them, or be in the air above.
+        if (x > A.x0 + 20 && x < A.x1 - 20) s.shot(7, x, A.floor - 62, 0, 0, 0.7, 0, 46, 0.42);
       }
       go(b, 7, 1);
     }
