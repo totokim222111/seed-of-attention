@@ -382,7 +382,7 @@ export class Creatures {
     const pale = PALE[b.k];
     this.sign = damp(this.sign, wind && !dead ? 0.62 + 0.38 * Math.sin(t * 26) : 0, 22, g);
     body.tint = come?.tint ?? stain(this.sign * (1 - pale * 0.6));
-    hot.alpha = come && come.hot > 0 ? come.hot * (0.4 + pale * 0.6) : b.hit > 0 ? 0.36 * pale : dead ? 0.1 + 0.06 * Math.sin(t * 8) + this.bossGone * 0.55 : wind ? this.sign * 0.22 * pale : damp(hot.alpha, 0, 16, g);
+    hot.alpha = come && come.hot > 0 ? come.hot * (0.4 + pale * 0.6) : b.hit > 0 ? 0.2 * pale : dead ? 0.1 + 0.06 * Math.sin(t * 8) + this.bossGone * 0.55 : wind ? this.sign * 0.22 * pale : damp(hot.alpha, 0, 16, g);
     hot.tint = b.hit > 0 || dead || come ? 0xffffff : HURT;
     const gl = this.bossGlow!;
     gl.tint = p.open > 0.3 ? GOLD : wind ? HURT : this.stage.pal.glow;

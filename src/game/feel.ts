@@ -216,8 +216,9 @@ export class Feel {
         break;
       }
       case 'pickup':
-        fx.put('star', e.x, e.y, { s0: 1.8, s1: 0.2, life: 0.4, vr: 2, tint: 0xfff6d2 });
-        fx.burst('dot', e.x, e.y, 18, 240, { drag: 2, life: 0.9, s0: 0.5, tint: 0xfff0b0 });
+        // It opens over the head, so the face of the cat that receives it stays in sight.
+        fx.put('star', e.x, e.y - 58, { s0: 1.5, s1: 0.2, life: 0.4, vr: 2, vy: 60, tint: 0xfff6d2 });
+        fx.burst('dot', e.x, e.y - 40, 18, 240, { drag: 2, life: 0.9, s0: 0.42, tint: 0xfff0b0 });
         [5, 7, 9].forEach((n, i) => snd.note(n, 0.15, 1, i * 0.08));
         break;
       case 'bell':

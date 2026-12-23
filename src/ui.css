@@ -63,7 +63,7 @@ body[data-device='pad'] #canvas-mount canvas { cursor: none; }
 .corner button:hover { opacity: 1; color: var(--gold); }
 .corner .awake { opacity: 1; }
 .glyph { width: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 3px #001); }
-#thread { width: clamp(128px, 14vw, 200px); overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 2px #001116); }
+#thread { width: clamp(128px, 16.5vw, 236px); overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 2px #001116); }
 #thread .under { stroke: #02131a8c; stroke-width: 6; }
 #thread .way { stroke: #e6fffa66; stroke-width: 1.6; }
 #thread .walked { stroke: #e9fffb; stroke-width: 2.2; }

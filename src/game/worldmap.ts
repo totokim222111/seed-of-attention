@@ -149,9 +149,12 @@ function paint(L: Level, m: Memory, k: number, top: number, w: number, h: number
   let lo = from * k,
     hi = lo,
     a = lo,
-    b = lo;
+    b = lo,
+    last = performance.now();
   const unfold = () => {
     const t = performance.now();
+    const ease = still ? 1 : 1 - Math.exp((last - t) / 90);
+    last = t;
     while (due.length && performance.now() - t < 9) {
       const i = due.pop()!;
       strip(i);
@@ -160,8 +163,8 @@ function paint(L: Level, m: Memory, k: number, top: number, w: number, h: number
     }
     const l = lo <= 0 ? -SOFT : lo,
       r = hi >= w ? w + SOFT : hi;
-    a += (l - a) * (still ? 1 : 0.16);
-    b += (r - b) * (still ? 1 : 0.16);
+    a += (l - a) * ease;
+    b += (r - b) * ease;
     const open = !due.length && a - l < 2 && r - b < 2;
     for (const e of [c, over]) e.style.maskImage = open ? '' : `linear-gradient(90deg, transparent ${a.toFixed(1)}px, #000 ${(a + SOFT).toFixed(1)}px, #000 ${(b - SOFT).toFixed(1)}px, transparent ${b.toFixed(1)}px)`;
     if (!open && (c.isConnected || !c.parentNode)) requestAnimationFrame(unfold);

@@ -84,7 +84,9 @@ export class Lead {
     const got = this.save.drops[id] ?? [];
     this.drops = (DROPS[id] ?? []).flatMap((g, n) =>
       g.split(' ').map((q, i) => {
-        const [x, y] = q.split(',').map(Number);
+        let [x, y] = q.split(',').map(Number);
+        // Never inside something that burns: there it would look like a part of it.
+        for (const b of sim.L.beams) if (b.vertical && Math.abs(x - b.x) < 44 && y > b.y - 20 && y < b.y + b.len) x = b.x + (x < b.x ? -44 : 44);
         return { x, y, g: n, i, got: !!((got[n] ?? 0) & (1 << i)) };
       }),
     );
@@ -285,6 +287,17 @@ export class Lead {
         g.vy += (dy / d - 0.5) * k;
       }
     }
+    // Nor does it hang on a creature, where it would look like a part of it.
+    if (!riding && !this.stay)
+      for (const e of sim.enemies) {
+        const dx = g.x - e.x,
+          dy = g.y - e.y,
+          d = Math.hypot(dx, dy) || 1;
+        if (e.hp <= 0 || d > 78) continue;
+        const k = (78 - d) * 110 * dt;
+        g.vx += (dx / d) * k;
+        g.vy += (dy / d - 0.4) * k;
+      }
     g.frame(dt, riding);
   }
 

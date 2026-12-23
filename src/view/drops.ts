@@ -1,11 +1,15 @@
 import { Container, Sprite } from 'pixi.js';
+import { damp } from '../core/math';
 import { stamp } from './fx';
 import { raze } from './shaders';
 
 export interface Drop {
   x: number; y: number; g: number; i: number; got: boolean;
 }
-/** Drops of light that hang along a jump. A ripple of brightness runs through them in the direction to go. */
+/**
+ * Drops of light that hang along a jump. A ripple of brightness runs through them in the direction to go. They are small
+ * on purpose: the cat is the brightest thing on the screen, and what it can use or must avoid comes before any drop.
+ */
 export class Drops {
   readonly root = new Container();
   private v: { c: Container; glow: Sprite; star: Sprite; dot: Sprite; a: number }[] = [];
@@ -37,7 +41,10 @@ export class Drops {
       this.v.push({ c, glow, star, dot, a: d.got ? 0 : 1 });
     }
   }
-  frame(dt: number, t: number, cam: { x: number; y: number }, hw: number, hh: number) {
+  private hush = 0;
+  frame(dt: number, t: number, cam: { x: number; y: number }, hw: number, hh: number, fight: boolean) {
+    this.hush = damp(this.hush, fight ? 0.6 : 0, 3, dt);
+    const loud = 1 - this.hush;
     this.list.forEach((d, n) => {
       const v = this.v[n];
       v.a = d.got ? 0 : Math.min(1, v.a + dt * 2);
@@ -45,12 +52,12 @@ export class Drops {
       if (!v.c.visible) return;
       const run = Math.max(0, Math.sin(t * 3.1 - d.i * 0.62)) ** 5;
       v.c.position.set(d.x, d.y + Math.sin(t * 1.8 + d.i * 0.7) * 3);
-      v.glow.scale.set(0.42 + run * 0.34);
-      v.glow.alpha = (0.5 + run * 0.4) * v.a;
-      v.dot.scale.set(0.3 + run * 0.13);
-      v.dot.alpha = v.a;
-      v.star.scale.set(0.16 + run * 0.34);
-      v.star.alpha = run * v.a;
+      v.glow.scale.set(0.38 + run * 0.18);
+      v.glow.alpha = (0.42 + run * 0.26) * v.a * loud;
+      v.dot.scale.set(0.27 + run * 0.07);
+      v.dot.alpha = v.a * (0.35 + 0.65 * loud);
+      v.star.scale.set(0.1 + run * 0.17);
+      v.star.alpha = run * 0.8 * v.a * loud;
     });
   }
 }

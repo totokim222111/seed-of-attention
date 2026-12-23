@@ -19,8 +19,11 @@ const FG: Record<Biome, { top: number[]; low: number[] }> = {
 const BARE: Record<Biome, number> = { pond: 24, sluice: 28, canopy: 30, foundry: 40, spire: 46 };
 const TONE: Record<Biome, number[]> = { pond: [0.72, 0.84, 0.86], sluice: [0.7, 0.86, 0.88], canopy: [0.92, 0.9, 0.78], foundry: [0.92, 0.84, 0.82], spire: [0.86, 0.82, 0.94] };
 
-/** Boundary of the merged ground, split into runs whose outward normal passes a test. */
-function contour(L: Level, test: (nx: number, ny: number) => boolean, step = 13): Line[] {
+/**
+ * Boundary of the merged ground, split into runs whose outward normal passes a test. Sharp corners are worn off in the
+ * rock itself; with a longer reach the line follows the worn corner instead of breaking there.
+ */
+function contour(L: Level, test: (nx: number, ny: number) => boolean, step = 13, reach = 5): Line[] {
   const f = L.sdf;
   const out: Line[] = [];
   for (const { pts } of L.polys) {
@@ -34,15 +37,22 @@ function contour(L: Level, test: (nx: number, ny: number) => boolean, step = 13)
     }
     const mark = dense.map(([x, y]) => {
       if (x < 2 || y < 2 || x > L.w - 2 || y > L.h - 2) return null;
-      const d = f.at(x, y);
-      if (Math.abs(d) > 5) return null;
-      let nx = f.at(x + 7, y) - f.at(x - 7, y),
+      let d = f.at(x, y);
+      if (Math.abs(d) > reach) return null;
+      let nx = 0,
+        ny = 0;
+      for (let k = reach > 5 ? 4 : 1; k; k--) {
+        nx = f.at(x + 7, y) - f.at(x - 7, y);
         ny = f.at(x, y + 7) - f.at(x, y - 7);
-      const l = Math.hypot(nx, ny);
-      if (l < 6) return null;
-      nx /= l;
-      ny /= l;
-      return test(nx, ny) ? { p: [x - nx * d, y - ny * d] as Pt, n: [nx, ny] as Pt } : null;
+        const l = Math.hypot(nx, ny);
+        if (l < 6) return null;
+        nx /= l;
+        ny /= l;
+        x -= nx * d;
+        y -= ny * d;
+        d = f.at(x, y);
+      }
+      return test(nx, ny) ? { p: [x, y] as Pt, n: [nx, ny] as Pt } : null;
     });
     const n = mark.length;
     let s = mark.findIndex((m) => !m);
@@ -58,6 +68,26 @@ function contour(L: Level, test: (nx: number, ny: number) => boolean, step = 13)
     }
   }
   return out;
+}
+
+/** A narrow tip wears its moss like a cap: the strip goes on down both sides of it instead of sitting there as a cut-off piece. */
+function capped(L: Level, tops: Line[]): Line[] {
+  const wide = contour(L, (_, ny) => ny < 0.25, 9, 26);
+  return tops.map((run) => {
+    const a = run[0].p,
+      b = run[run.length - 1].p;
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 74) return run;
+    const m = run[run.length >> 1].p;
+    const near = (q: Line[number]) => Math.hypot(q.p[0] - m[0], q.p[1] - m[1]);
+    for (const w of wide) {
+      let i = 0;
+      w.forEach((q, k) => near(q) < near(w[i]) && (i = k));
+      if (near(w[i]) > 14) continue;
+      const cap = w.slice(Math.max(0, i - 8), i + 9);
+      return cap.length > run.length ? cap : run;
+    }
+    return run;
+  });
 }
 
 /** The frame may look this far past the left edge of a level: the way in stands there whole, and the cat never starts under a thumb. */
@@ -245,7 +275,7 @@ export class Stage {
       const k = b === 'foundry' || b === 'spire' ? 0.42 : 0.5;
       const roof = this.eaves(onward(contour(L, (_, ny) => ny > 0.5)), e, k, BARE[b]);
       if (roof) this.solid.addChild(stripMesh(roof, art.t('edge_' + b), TONE[b].map((v) => v * 0.46)));
-      const g = this.ribbon(onward(tops), e, k);
+      const g = this.ribbon(onward(capped(L, tops)), e, k);
       if (g) this.solid.addChild(stripMesh(g, art.t('edge_' + b), TONE[b]));
     }
     this.dress(tops, contour(L, (_, ny) => ny > 0.72), rng);
@@ -348,6 +378,9 @@ export class Stage {
       for (let i = 1; i < run.length; i++) len += Math.hypot(run[i].p[0] - run[i - 1].p[0], run[i].p[1] - run[i - 1].p[1]);
       let at = 0;
       const taper = Math.min(24, len * 0.3);
+      // Around a tip the roots of both sides would meet inside the rock.
+      const [p0, p1] = [run[0].n, run[run.length - 1].n];
+      const root = p0[0] * p1[0] + p0[1] * p1[1] < 0.3 && len < 220 ? 0.52 : 1;
       for (let i = 0; i < run.length; i++) {
         const { p, n } = run[i];
         if (i) {
@@ -362,7 +395,7 @@ export class Stage {
         m[1] /= l;
         const u = s / (e.w * k);
         const up = e.line * k * (0.55 + 0.45 * f),
-          dn = (e.h - e.line) * k * (0.35 + 0.65 * f);
+          dn = (e.h - e.line) * k * (0.35 + 0.65 * f) * root;
         const base = pos.length / 2;
         pos.push(p[0] + m[0] * up, p[1] + m[1] * up, p[0], p[1], p[0] - m[0] * dn, p[1] - m[1] * dn);
         uv.push(u, 0.001, u, e.line / e.h, u, 0.999);
@@ -792,7 +825,7 @@ export class Stage {
     this.layers(cx, cy, hw, hh, t);
     this.mechanisms(sim, g, t, lead);
     this.creatures.frame(sim, g, dt);
-    this.stir(dt, t, cx, cy, hw, hh, lead, sim.actors[0]?.vx ?? 0);
+    this.stir(dt, t, cx, cy, hw, hh, lead, sim.actors[0]?.vx ?? 0, sim.bossOn || (!!lead && sim.enemies.some((e) => e.hp > 0 && Math.hypot(e.x - lead.x, e.y - lead.y) < 250)));
     const gl = this.guide.root.visible ? this.guide : null;
     if (lead) {
       this.guide.beside.x = lead.x;
@@ -832,7 +865,7 @@ export class Stage {
     }
   }
   /** Everything that answers to the light: flowers, drops, and the wave that wakes a region. */
-  private stir(dt: number, t: number, cx: number, cy: number, hw: number, hh: number, lead: { x: number; y: number }, vx: number) {
+  private stir(dt: number, t: number, cx: number, cy: number, hw: number, hh: number, lead: { x: number; y: number }, vx: number, fight: boolean) {
     const w = this.wake;
     if (w.on && w.r < 9e4) {
       w.r += dt * (210 + w.r * 0.8);
@@ -849,7 +882,7 @@ export class Stage {
     light.uniforms.uFar.set([w.x - cx, w.y - cy, w.r, w.on ? w.k : 0]);
     this.dawn = damp(this.dawn, w.on ? 1 : 0, w.r > 9e4 && this.dawn < 0.01 ? 60 : 0.8, dt);
     this.flora.frame(dt, t, { x: lead?.x ?? 0, y: lead?.y ?? 0, vx }, { x: cx, y: cy }, hw, hh);
-    this.drops.frame(dt, t, { x: cx, y: cy }, hw, hh);
+    this.drops.frame(dt, t, { x: cx, y: cy }, hw, hh, fight);
     this.shade = damp(this.shade, this.shadeTo, 1.7, dt);
     const d = this.dusk;
     d.visible = this.shade > 0.004;
