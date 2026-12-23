@@ -48,6 +48,8 @@ export class Art {
   async biome(b: Biome, boss?: string) {
     const want = ['bg_', 'mid_', 'tex_', 'edge_', 'deco_', 'fg_'].map((p) => p + b);
     if (boss) want.push('boss_' + boss);
+    // Both are cut out of the bell in `deco_foundry`.
+    if (b === 'foundry') want.push('spout_foundry', 'chain');
     await Promise.all(want.filter((n) => !this.loaded.has(n)).map(async (n) => {
       try {
         const t = await Assets.load<Texture>(DIR + n + '.webp');
@@ -55,6 +57,7 @@ export class Art {
         if (n.startsWith('bg_') || n.startsWith('mid_')) s.style.addressModeU = 'mirror-repeat';
         if (n.startsWith('tex_')) s.style.addressMode = 'repeat';
         if (n.startsWith('edge_')) s.style.addressModeU = 'repeat';
+        if (n === 'chain') s.style.addressModeV = 'repeat';
         if (n.startsWith('tex_') || n.startsWith('boss_')) s.autoGenerateMipmaps = true;
         s.style.update();
         this.tex.set(n, t);

@@ -12,14 +12,20 @@ interface Flower {
   t: number; on: boolean; push: number;
   /** Opens only when the whole region wakes. */
   late: boolean;
+  /** Size of the open head. */
+  hk: number;
 }
-const TINT: Record<Biome, { stem: number; head: number[]; glow: number }> = {
-  pond: { stem: 0x4aa58c, head: [0xf2fffb, 0xcffcf0, 0xfff4d2], glow: 0xa8ffe8 },
-  sluice: { stem: 0x3f9f92, head: [0xeafffc, 0xbff7f0, 0xffffff], glow: 0x9df9ec },
-  canopy: { stem: 0x9aa84e, head: [0xfff7da, 0xffe9a6, 0xffffff], glow: 0xffe79a },
-  foundry: { stem: 0x8a5a48, head: [0xffe0b0, 0xffc68a, 0xfff2dc], glow: 0xffb25e },
-  spire: { stem: 0xa08cc4, head: [0xfff6ff, 0xeddcff, 0xffefcf], glow: 0xf1dcff },
+type Head = 'bloom' | 'star5' | 'bell' | 'bud';
+/** Stems take the green of the painted grass they stand in. Each region has its own flowers. */
+const TINT: Record<Biome, { stem: number[]; head: number[]; glow: number; kind: Head[] }> = {
+  pond: { stem: [0x3f9a78, 0x4fae8a, 0x5aa66a], head: [0xe2f4ee, 0xb9ece0, 0xf6e6bc], glow: 0x8ff5d8, kind: ['bloom', 'bloom', 'star5', 'bud'] },
+  sluice: { stem: [0x35927f, 0x4aa787, 0x3f8f8a], head: [0xd6f3f0, 0xa4e9e2, 0xe9f3f0], glow: 0x88f2e4, kind: ['star5', 'bell', 'star5', 'bud'] },
+  canopy: { stem: [0x6f8f38, 0x86a044, 0x5f8a42], head: [0xf6e9c0, 0xf4d489, 0xf0eede], glow: 0xffdc82, kind: ['bloom', 'bell', 'bloom', 'bud'] },
+  foundry: { stem: [0x3f7a66, 0x4c7f5c, 0x5c7a58], head: [0xf6cf98, 0xf2ae6c, 0xf3e0c2], glow: 0xffa24c, kind: ['bell', 'bloom', 'bud', 'bell'] },
+  spire: { stem: [0x55918a, 0x628fa0, 0x6c8f86], head: [0xeadcf6, 0xcdb8f0, 0xf4e2bc], glow: 0xd9bcff, kind: ['bell', 'star5', 'bell', 'bud'] },
 };
+/** Where the head sits on its stalk, and the point it turns around. */
+const SEAT: Record<Head, { ax: number; ay: number; k: number }> = { bloom: { ax: 0.5, ay: 0.56, k: 0.5 }, star5: { ax: 0.5, ay: 0.52, k: 0.5 }, bell: { ax: 0.5, ay: 0.52, k: 0.52 }, bud: { ax: 0.5, ay: 0.8, k: 0.5 } };
 /** Side of the squares that remember where the light has already been. */
 export const CELL = 240;
 export const cellOf = (x: number, y: number) => ((Math.max(0, y) / CELL) | 0) * 1000 + ((Math.max(0, x) / CELL) | 0);
@@ -55,25 +61,29 @@ export class Flora {
         next += rng.chance(late ? 0.7 : 0.58) ? rng.range(15, 34) : rng.range(70, 200);
         if (n[1] > -0.84 || busy(p[0], p[1])) continue;
         const c = new Container();
-        const k = rng.range(0.3, 0.56) * (rng.chance(0.14) ? 1.34 : 1) * (late ? 0.86 : 1);
+        const k = rng.range(0.28, 0.54) * (rng.chance(0.14) ? 1.34 : 1) * (late ? 0.86 : 1);
+        const reed = rng.chance(0.4),
+          kind = rng.pick(T.kind),
+          seat = SEAT[kind];
         const glow = new Sprite(stamp('glow'));
         glow.anchor.set(0.5);
         glow.blendMode = 'add';
         glow.tint = T.glow;
         glow.y = -80;
-        const stem = new Sprite(stamp('stem'));
+        const stem = new Sprite(stamp(reed ? 'reed' : 'stem'));
         stem.anchor.set(0.5, 0.99);
-        stem.tint = T.stem;
-        const head = new Sprite(stamp('bloom'));
-        head.anchor.set(0.5, 0.62);
+        stem.tint = rng.pick(T.stem);
+        if (reed) stem.scale.set(0.76);
+        const head = new Sprite(stamp(kind));
+        head.anchor.set(seat.ax, seat.ay);
         head.tint = rng.pick(T.head);
-        head.position.set(-1, -86);
+        head.position.set(reed ? 1 : -1, -87);
         c.addChild(stem, glow, head);
         c.position.set(p[0], p[1] + 5);
         c.visible = false;
         this.root.addChild(c);
         const on = awake || (!late && known.has(cellOf(p[0], p[1] - 30)));
-        this.all.push({ c, stem, head, glow, x: p[0], y: p[1], k: rng.chance(0.5) ? k : -k, ph: rng.range(0, 6.3), rot: Math.atan2(n[0], -n[1]) * 0.7 + rng.range(-0.14, 0.14), t: on ? 9 : 0, on, push: 0, late });
+        this.all.push({ c, stem, head, glow, x: p[0], y: p[1], k: rng.chance(0.5) ? k : -k, ph: rng.range(0, 6.3), rot: Math.atan2(n[0], -n[1]) * 0.7 + rng.range(-0.14, 0.14), t: on ? 9 : 0, on, push: 0, late, hk: seat.k * rng.range(0.86, 1.14) });
       }
     }
   }
@@ -108,9 +118,9 @@ export class Flora {
       f.push += (near * (Math.sign(f.x - lead.x) * 0.5 + lead.vx * 0.0011) - f.push) * Math.min(1, dt * 9);
       f.c.rotation = f.rot + Math.sin(t * 1.3 + f.ph + f.x * 0.01) * 0.07 + f.push;
       f.c.scale.set(f.k, Math.abs(f.k) * up);
-      f.head.scale.set(0.5 * o, (0.5 * o) / Math.max(0.3, up));
+      f.head.scale.set(f.hk * o, (f.hk * o) / Math.max(0.3, up));
       f.head.rotation = Math.sin(t * 1.7 + f.ph) * 0.12;
-      f.glow.alpha = (0.34 + 0.12 * Math.sin(t * 2.1 + f.ph)) * o + Math.max(0, 1 - Math.abs(f.t - 0.5) * 2.4) * 0.8;
+      f.glow.alpha = (0.2 + 0.07 * Math.sin(t * 2.1 + f.ph)) * o + Math.max(0, 1 - Math.abs(f.t - 0.5) * 2.4) * 0.7;
       f.glow.scale.set(0.95 + 0.1 * Math.sin(t * 2.1 + f.ph));
     }
   }

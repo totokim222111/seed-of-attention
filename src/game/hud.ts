@@ -137,6 +137,8 @@ export class Hud {
       this.lagHp = 1;
       return;
     }
+    // The great name and the small one never stand on top of each other.
+    if (!b.hidden && this.place.classList.contains('high')) this.place.classList.remove('on');
     b.querySelector('b')!.textContent = name;
     b.querySelector<HTMLElement>('i')!.style.transform = `scaleX(${Math.max(0, frac)})`;
     this.lagHp = frac > this.lagHp ? frac : this.lagHp + (frac - this.lagHp) * 0.06;

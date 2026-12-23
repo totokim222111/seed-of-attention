@@ -1,10 +1,11 @@
-import { Container, Graphics, Sprite } from 'pixi.js';
+import { Container, Sprite } from 'pixi.js';
 import { clamp, damp } from '../core/math';
 import { stamp } from './fx';
 import { light } from './shaders';
 import type { Stage } from './stage';
+import { Trail } from './trail';
 
-export const LIGHT = 0xffe2a0;
+export const LIGHT = 0xffc772;
 
 /**
  * The light that leads the cat. It is the player's own presence, so it is always near, always warm in colour and
@@ -12,15 +13,17 @@ export const LIGHT = 0xffe2a0;
  */
 export class Guide {
   readonly root = new Container();
-  private ribbon = new Graphics();
+  private ribbon = new Trail(0.34, 190, 260);
   /** Deeper than gold, because the blue air it shines through takes the red away. */
   private halo = this.part('glow', 0xff9c46);
-  private heart = this.part('glow', 0xffd98c);
-  private star = this.part('star', 0xfff3cf);
-  private core = this.part('dot', 0xffffff);
-  private petals = [0, 1, 2].map(() => this.part('petal', 0xffe9b4));
-  private pts: { x: number; y: number }[] = [];
+  /** Painted over the air instead of added to it, so that it stays gold in front of a bright sky too. */
+  private heart = this.part('glow', 0xffbe5c, false);
+  private star = this.part('star', 0xffe6ae);
+  private core = this.part('dot', 0xfffaea, false);
+  private petals = [0, 1, 2].map(() => this.part('petal', 0xffd88e, false));
   private t = 0;
+  /** Where the cat is. The light burns lower beside it and never bleaches its face. */
+  beside = { x: 0, y: -1e6 };
   private shown = 0;
   private beat = 0;
   private spark = 0;
@@ -39,14 +42,13 @@ export class Guide {
   calm = 1;
 
   constructor(readonly stage: Stage) {
-    this.ribbon.blendMode = 'add';
-    this.root.addChild(this.ribbon, this.halo, this.heart, ...this.petals, this.star, this.core);
+    this.root.addChild(this.ribbon.mesh, this.halo, this.heart, ...this.petals, this.star, this.core);
     this.root.visible = false;
   }
-  private part(n: 'glow' | 'star' | 'dot' | 'petal', tint: number) {
+  private part(n: 'glow' | 'star' | 'dot' | 'petal', tint: number, add = true) {
     const s = new Sprite(stamp(n));
     s.anchor.set(0.5);
-    s.blendMode = 'add';
+    if (add) s.blendMode = 'add';
     s.tint = tint;
     return s;
   }
@@ -54,7 +56,7 @@ export class Guide {
     this.x = this.tx = x;
     this.y = this.ty = y;
     this.vx = this.vy = 0;
-    this.pts.length = 0;
+    this.ribbon.clear();
   }
   /** Speaks: a swell of light with every word or note it gives. */
   pulse(k = 1) {
@@ -103,22 +105,25 @@ export class Guide {
       by = Math.sin(t * 2.3 + 1) * 4 * this.calm;
     const x = this.x + bx,
       y = this.y + by;
-    const breath = 1 + Math.sin(t * 2.6) * 0.06 + this.beat * 0.55 + this.load * 0.5;
+    const breath = 1 + Math.sin(t * 2.6) * 0.06 + this.beat * 0.45 + this.load * 0.5;
     const v = Math.hypot(this.vx, this.vy);
-    const a = this.shown;
+    let a = this.shown;
+    const room = clamp((Math.hypot(x - this.beside.x, y - this.beside.y) - 34) / 70, 0, 1);
     this.halo.position.set(x, y);
-    this.halo.scale.set(1.18 * breath);
-    this.halo.alpha = 0.46 * a;
+    this.halo.scale.set(1.22 * breath);
+    this.halo.alpha = (0.2 + 0.2 * room) * a;
     this.heart.position.set(x, y);
-    this.heart.scale.set(0.36 * breath);
-    this.heart.alpha = 0.62 * a;
+    this.heart.scale.set(0.42 * breath);
+    // Passing the cat it turns faint, as if it went by behind it: a light never covers a face.
+    a *= 0.22 + 0.78 * clamp((Math.hypot(x - this.beside.x, y - this.beside.y) - 16) / 26, 0, 1);
+    this.heart.alpha = 0.9 * a;
     this.core.position.set(x, y);
-    this.core.scale.set(0.42 * (1 + this.beat * 0.4 + this.load * 0.5));
+    this.core.scale.set(0.4 * (1 + this.beat * 0.35 + this.load * 0.5));
     this.core.alpha = a;
     this.star.position.set(x, y);
     this.star.rotation = t * 0.35;
-    this.star.scale.set(0.46 + this.beat * 0.5 + 0.04 * Math.sin(t * 5));
-    this.star.alpha = (0.62 + this.beat * 0.38) * a;
+    this.star.scale.set(0.42 + this.beat * 0.42 + 0.04 * Math.sin(t * 5));
+    this.star.alpha = (0.5 + this.beat * 0.3) * a;
     // three petals circle it on a tilted ring and fold back when it hurries
     const fold = clamp(v / 700, 0, 1);
     this.petals.forEach((p, i) => {
@@ -130,34 +135,11 @@ export class Guide {
       p.scale.set(0.3 * (0.7 + near * 0.4), 0.38 * (0.7 + near * 0.4));
       p.alpha = (0.35 + near * 0.6) * a;
     });
-    // ribbon of light behind it
-    const last = this.pts[this.pts.length - 1];
-    if (last && Math.hypot(last.x - x, last.y - y) > 260) this.pts.length = 0;
-    this.pts.push({ x, y });
-    if (this.pts.length > 20) this.pts.shift();
-    const g = this.ribbon;
-    g.clear();
-    const n = this.pts.length;
-    if (n > 4 && v > 60) {
-      for (const [wide, al] of [[7.5, 0.13], [3, 0.42]] as const) {
-        const L: number[] = [],
-          Q: number[] = [];
-        for (let i = 0; i < n; i++) {
-          const p = this.pts[i],
-            q = this.pts[Math.min(n - 1, i + 1)],
-            o = this.pts[Math.max(0, i - 1)];
-          const l = Math.hypot(q.x - o.x, q.y - o.y) || 1;
-          const w = (wide * i) / n;
-          L.push(p.x - ((q.y - o.y) / l) * w, p.y + ((q.x - o.x) / l) * w);
-          Q.unshift(p.x + ((q.y - o.y) / l) * w, p.y - ((q.x - o.x) / l) * w);
-        }
-        g.poly([...L, ...Q]).fill({ color: LIGHT, alpha: al * a * clamp(v / 260, 0, 1) });
-      }
-    }
+    this.ribbon.frame(x, y, 8.5, LIGHT, a * clamp((v - 50) / 260, 0, 1) * 0.9, dt);
     if ((this.spark -= dt * (1 + v / 160)) < 0 && a > 0.5) {
       this.spark = 0.22;
       this.stage.fx.put('dot', x, y, { vx: (Math.random() - 0.5) * 34 - this.vx * 0.06, vy: 16 + Math.random() * 22, life: 0.9, s0: 0.2, s1: 0, tint: 0xffe3a6 });
     }
-    light.uniforms.uL1.set([x, y, 230 + this.beat * 90 + this.load * 60, a * (0.42 + this.beat * 0.35 + this.load * 0.3)]);
+    light.uniforms.uL1.set([x, y, 230 + this.beat * 90 + this.load * 60, this.shown * (0.42 + this.beat * 0.35 + this.load * 0.3)]);
   }
 }

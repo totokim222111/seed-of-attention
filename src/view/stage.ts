@@ -4,7 +4,7 @@ import type { Biome, Level, Pt } from '../core/level';
 import { BASH_R, R, type Actor, type Ev, type Sim } from '../core/sim';
 import { Art, PAL, type Pal } from './art';
 import { Fx, stamp } from './fx';
-import { draftMesh, groundMesh, light, liquidMesh, planeMesh, quad, rayMesh, raze, setQuad, stripMesh } from './shaders';
+import { draftMesh, fieldTexture, flowMesh, groundMesh, light, liquidMesh, planeMesh, quad, rayMesh, raze, setQuad, stripMesh } from './shaders';
 import { CatView } from './catView';
 import { Creatures } from './creatures';
 import { Drops } from './drops';
@@ -15,6 +15,8 @@ type Line = { p: Pt; n: Pt }[];
 const FG: Record<Biome, { top: number[]; low: number[] }> = {
   pond: { top: [0, 1, 2], low: [4, 5] }, sluice: { top: [0, 2], low: [4, 5] }, canopy: { top: [0, 1], low: [4, 5] }, foundry: { top: [0, 1], low: [4, 5] }, spire: { top: [0, 1], low: [4, 5] },
 };
+/** How far below the walkable line of a painted edge its bare stones and roots begin. */
+const BARE: Record<Biome, number> = { pond: 24, sluice: 28, canopy: 30, foundry: 40, spire: 46 };
 const TONE: Record<Biome, number[]> = { pond: [0.72, 0.84, 0.86], sluice: [0.7, 0.86, 0.88], canopy: [0.92, 0.9, 0.78], foundry: [0.92, 0.84, 0.82], spire: [0.86, 0.82, 0.94] };
 
 /** Boundary of the merged ground, split into runs whose outward normal passes a test. */
@@ -56,6 +58,19 @@ function contour(L: Level, test: (nx: number, ny: number) => boolean, step = 13)
     }
   }
   return out;
+}
+
+/** The frame may look this far past the left edge of a level: the way in stands there whole, and the cat never starts under a thumb. */
+const PAST = 150;
+/** The land goes on level beyond that edge. */
+function onward(runs: Line[]): Line[] {
+  return runs.map((run) => {
+    const { p, n } = run[0];
+    if (p[0] > 16 || Math.abs(n[1]) < 0.7) return run;
+    const more: Line = [];
+    for (let x = -PAST - 60; x < p[0] - 8; x += 20) more.push({ p: [x, p[1]], n: [0, Math.sign(n[1])] });
+    return [...more, ...run];
+  });
 }
 
 /** Darkness with a soft opening in the middle, where the light is. */
@@ -115,7 +130,7 @@ export class Stage {
   private flood: { mesh: Mesh<any, any>; group: UniformGroup } | null = null;
   private plats: { c: Container; s: Sprite; kind: string; fall: number }[] = [];
   private leafT: number[] = [];
-  private beams: { mesh: Mesh<any, any>; group: UniformGroup; glow: Sprite }[] = [];
+  private beams: { mesh: Mesh<any, any>; group: UniformGroup; glow: Sprite; from: Container | null; mouth: Sprite | null; foot: boolean; len: number }[] = [];
   private bells: { s: Sprite; glow: Sprite; swing: number; v: number }[] = [];
   private doors: { s: Sprite; open: number; glow: Sprite }[] = [];
   private lanterns: { s: Sprite; glow: Sprite; ring: Sprite; pull: number }[] = [];
@@ -222,11 +237,15 @@ export class Stage {
       this.shaftBits.push({ s, ph: rng.range(0, 6.3), a: rng.range(0.1, 0.24) * (b === 'foundry' ? 0.5 : 1) });
     }
     // -- ground
-    this.solid.addChild(groundMesh(L, art.t('tex_' + b), pal));
+    const field = fieldTexture(L);
+    this.solid.addChild(groundMesh(L, art.t('tex_' + b), pal, field));
     const tops = contour(L, (_, ny) => ny < -0.42);
     const e = art.edge(b);
     if (e && art.has('edge_' + b)) {
-      const g = this.ribbon(tops, e, b === 'foundry' || b === 'spire' ? 0.42 : 0.5);
+      const k = b === 'foundry' || b === 'spire' ? 0.42 : 0.5;
+      const roof = this.eaves(onward(contour(L, (_, ny) => ny > 0.5)), e, k, BARE[b]);
+      if (roof) this.solid.addChild(stripMesh(roof, art.t('edge_' + b), TONE[b].map((v) => v * 0.46)));
+      const g = this.ribbon(onward(tops), e, k);
       if (g) this.solid.addChild(stripMesh(g, art.t('edge_' + b), TONE[b]));
     }
     this.dress(tops, contour(L, (_, ny) => ny > 0.72), rng);
@@ -235,12 +254,12 @@ export class Stage {
     // -- liquids
     for (const d of L.drafts) this.water.addChild(draftMesh(pal.rim.map((v, i) => v * 0.5 + pal.liquid[0][i] * 0.6), d.x, d.y, d.w, d.h));
     for (const w of L.water) {
-      const l = liquidMesh(pal);
+      const l = liquidMesh(pal, L, field);
       this.water.addChild(l.mesh);
       this.liquids.push({ ...l, y: w.y, x: w.x, w: w.w });
     }
     if (L.rise || L.boss?.kind === 'leviathan') {
-      const l = liquidMesh(PAL.sluice);
+      const l = liquidMesh(PAL.sluice, L, field);
       l.mesh.visible = false;
       this.tide.addChild(l.mesh);
       this.flood = l;
@@ -291,7 +310,7 @@ export class Stage {
     this.creatures.clear();
     for (const k of this.life.removeChildren()) raze(k);
     for (const k of this.over.removeChildren()) {
-      if (k === this.aim || this.isBeam(k)) this.over.addChild(k);
+      if (k === this.aim) this.over.addChild(k);
       else raze(k);
     }
     this.cats = [];
@@ -299,10 +318,6 @@ export class Stage {
     this.over.addChild(this.aim);
     for (const a of sim.actors) this.addCat(a);
   }
-  private isBeam(k: Container) {
-    return this.beams.some((b) => b.mesh === k);
-  }
-
   addCat(a: Actor, spirit = false) {
     const v = new CatView(spirit, this);
     this.life.addChild(v.root);
@@ -352,6 +367,53 @@ export class Stage {
         pos.push(p[0] + m[0] * up, p[1] + m[1] * up, p[0], p[1], p[0] - m[0] * dn, p[1] - m[1] * dn);
         uv.push(u, 0.001, u, e.line / e.h, u, 0.999);
         fade.push(f < 1 ? f : 2, f, f);
+        if (i) idx.push(base - 3, base, base - 2, base - 2, base, base + 1, base - 2, base + 1, base - 1, base - 1, base + 1, base + 2);
+      }
+    }
+    if (!idx.length) return null;
+    return new Geometry({
+      attributes: { aPosition: { buffer: new Float32Array(pos), format: 'float32x2' }, aUV: { buffer: new Float32Array(uv), format: 'float32x2' }, aFade: { buffer: new Float32Array(fade), format: 'float32' } },
+      indexBuffer: new Uint32Array(idx),
+    });
+  }
+
+  /** Stones show under a roof and roots hang out of it, darker than any ledge, so nobody takes them for ground. */
+  private eaves(runs: Line[], e: { w: number; h: number; line: number }, k: number, skip: number) {
+    const pos: number[] = [],
+      uv: number[] = [],
+      fade: number[] = [],
+      idx: number[] = [];
+    const IN = 15,
+      MID = 5;
+    const v0 = (e.line + skip) / e.h,
+      hang = (e.h - e.line - skip) * k * 1.12;
+    for (const run of runs) {
+      let len = 0;
+      for (let i = 1; i < run.length; i++) len += Math.hypot(run[i].p[0] - run[i - 1].p[0], run[i].p[1] - run[i - 1].p[1]);
+      if (len < 34) continue;
+      let s = hash2(run[0].p[0], run[0].p[1]) * e.w * k,
+        at = 0;
+      const taper = Math.min(46, len * 0.42);
+      for (let i = 0; i < run.length; i++) {
+        const { p, n } = run[i];
+        if (i) {
+          const d = Math.hypot(p[0] - run[i - 1].p[0], p[1] - run[i - 1].p[1]);
+          s += d;
+          at += d;
+        }
+        const f = clamp(Math.min(at, len - at) / taper, 0, 1),
+          full = f * (2 - f);
+        // Roots know which way is down, whatever the slope of the rock.
+        const m: Pt = [n[0] * 0.45, n[1] * 0.45 + 0.55];
+        const l = Math.hypot(m[0], m[1]);
+        m[0] /= l;
+        m[1] /= l;
+        const out = hang * (0.3 + 0.7 * full);
+        const u = s / (e.w * k);
+        const base = pos.length / 2;
+        pos.push(p[0] - m[0] * IN, p[1] - m[1] * IN, p[0] - m[0] * MID, p[1] - m[1] * MID, p[0] + m[0] * out, p[1] + m[1] * out);
+        uv.push(u, v0, u, v0 + ((0.999 - v0) * (IN - MID)) / (IN + hang), u, 0.999);
+        fade.push(0, full, full < 1 ? full : 1.6);
         if (i) idx.push(base - 3, base, base - 2, base - 2, base, base + 1, base - 2, base + 1, base - 1, base - 1, base + 1, base + 2);
       }
     }
@@ -537,11 +599,40 @@ export class Stage {
       this.pickups.push({ c, id: p.id, kind: p.kind, y: p.y });
     }
     for (const b of L.beams) {
-      const { mesh, group } = rayMesh(L.biome === 'foundry' ? [1, 0.45, 0.12] : [0.86, 0.66, 1], 86, b.len, b.vertical);
+      const metal = L.biome === 'foundry',
+        air = L.sdf.at(b.x, b.y - 24) > 20;
+      // Where the ground really is, not where the danger ends: that lies a little way inside the rock.
+      let deep = 40;
+      while (b.vertical && deep < b.len + 24 && L.sdf.at(b.x, b.y + deep) > 1) deep += 2;
+      const foot = !b.vertical || deep < b.len + 24,
+        len = foot && b.vertical ? deep + 1 : b.len;
+      const glow = this.glowAt(things, b.vertical ? b.x : b.x + b.len / 2, b.vertical ? b.y + len - 6 : b.y, metal ? 104 : 120, metal ? 0xff8a3c : pal.glow, 0);
+      const { mesh, group } = metal && b.vertical ? flowMesh([1, 0.47, 0.13], len, foot) : rayMesh(metal ? [1, 0.45, 0.12] : [0.86, 0.66, 1], 86, len, b.vertical, b.vertical ? 0 : 14, b.vertical ? 14 : 8);
       mesh.position.set(b.x, b.y);
-      this.over.addChild(mesh);
-      const glow = this.glowAt(things, b.vertical ? b.x : b.x + b.len / 2, b.vertical ? b.y + b.len - 8 : b.y, 120, pal.glow, 0);
-      this.beams.push({ mesh, group, glow });
+      // Nothing falls out of thin air: metal pours from a bell on its chain, light comes out of a crystal.
+      let from: Container | null = null,
+        mouth: Sprite | null = null;
+      if (b.vertical && air) {
+        from = new Container();
+        from.position.set(b.x, b.y);
+        if (metal) {
+          let up = 70;
+          while (up < b.y + 320 && L.sdf.at(b.x, b.y - up) > 0) up += 10;
+          const links = stripMesh(quad(-4.6, -up, 4.6, -80, [0, 0, 1, (up - 80) / 13.8]), art.t('chain'), [0.8, 0.78, 0.8]);
+          from.addChild(links);
+          const s = this.put(art.t('spout_foundry'), 84, 0.5, 0.83);
+          s.tint = 0xc9c3c6;
+          from.addChild(s);
+          mouth = this.glowAt(from, 0, -2, 62, 0xff8a3c, 0);
+        } else {
+          const s = this.put(art.piece('deco_spire', 3), 104, 0.5, 0.62);
+          mouth = this.glowAt(from, 0, 0, 84, 0xd9b4ff, 0);
+          from.addChild(s);
+        }
+        things.addChild(from);
+      }
+      things.addChild(mesh);
+      this.beams.push({ mesh, group, glow, from, mouth, foot, len });
     }
   }
 
@@ -568,7 +659,7 @@ export class Stage {
   private clampCam() {
     const hw = this.viewW / 2,
       hh = this.viewH / 2;
-    this.cam.x = this.L.w < hw * 2 ? this.L.w / 2 : clamp(this.cam.x, hw, this.L.w - hw);
+    this.cam.x = this.L.w < hw * 2 ? this.L.w / 2 : clamp(this.cam.x, hw - PAST, this.L.w - hw);
     this.cam.y = clamp(this.cam.y, -260 + hh, Math.max(-260 + hh, this.L.h - hh));
   }
   shake(a: number, t = 0.25) {
@@ -645,9 +736,19 @@ export class Stage {
     return [(x - this.cam.x) * this.cam.z + this.cam.w / 2, (y - this.cam.y) * this.cam.z + this.cam.h / 2];
   }
 
-  /** How low on the screen a height of the world lies, from 0 at the top to 1. */
-  lowness(y: number) {
-    return this.screen(0, y)[1] / this.cam.h;
+  /** How low on the screen the cats stand, or will stand once they have landed, from 0 at the top to 1. */
+  lowness(sim: Sim) {
+    let low = 0;
+    for (const a of sim.actors) {
+      let y = a.y;
+      for (let i = 0; i < 12 && y < a.y + 420; i++) {
+        const d = sim.L.sdf.at(a.x, y);
+        if (d < 24) break;
+        y += Math.max(8, d - 17);
+      }
+      low = Math.max(low, this.screen(0, y < a.y + 420 ? y : a.y)[1] / this.cam.h);
+    }
+    return low;
   }
   /** A splash of the given height in pixels. */
   ripple(x: number, v: number) {
@@ -693,10 +794,19 @@ export class Stage {
     this.creatures.frame(sim, g, dt);
     this.stir(dt, t, cx, cy, hw, hh, lead, sim.actors[0]?.vx ?? 0);
     const gl = this.guide.root.visible ? this.guide : null;
+    if (lead) {
+      this.guide.beside.x = lead.x;
+      this.guide.beside.y = lead.y - 14;
+    }
+    const big = sim.boss && sim.boss.hp > 0 && this.creatures.shown > 0.5 ? sim.boss : null;
     sim.actors.forEach((a, i) => {
       // The warm light on its fur comes from its companion: the drop of light, or in the last hall the golden self beside it.
       const lamp = gl ?? (i && this.cats[0]?.spirit && !sim.actors[0].dead ? (posed[0] ?? null) : null);
-      this.cats[i]?.frame(a, posed[i] ?? a, g, dt, lamp);
+      const p = posed[i] ?? a,
+        v = this.cats[i];
+      if (!v) return;
+      v.before = big ? clamp(1.75 - Math.hypot((p.x - big.x) / (big.rx * 1.3), (p.y - big.y) / (big.ry * 1.3)), 0, 1) : 0;
+      v.frame(a, p, g, dt, lamp);
     });
     this.liquid(sim, cx, cy, hw, hh, dt);
     this.air(dt, cx, cy, hw, hh);
@@ -870,9 +980,22 @@ export class Stage {
         left = sim.beamLeft(i);
       b.group.uniforms.uOn = damp(b.group.uniforms.uOn as number, on ? 1 : 0, on ? 30 : 16, g);
       b.group.uniforms.uCharge = on ? 0 : clamp(1 - left / 0.5, 0, 1);
-      b.glow.alpha = (b.group.uniforms.uOn as number) * 0.7;
+      const lit = b.group.uniforms.uOn as number;
+      b.glow.alpha = lit * (b.foot ? 0.7 : 0.15);
+      const q = L.beams[i];
+      if (Math.abs(q.x - this.cam.x) > this.viewW / 2 + 300) return;
+      if (b.mouth) b.mouth.alpha = 0.16 + Math.max(lit * 0.7, (b.group.uniforms.uCharge as number) * 0.6);
+      if (b.from) {
+        if (L.biome === 'foundry') b.from.rotation = Math.sin(t * 0.9 + q.x) * 0.012 * (1 - lit * 0.6);
+        else b.from.y = q.y + Math.sin(t * 1.3 + q.x) * 2.5;
+      }
+      if (L.biome === 'foundry' && q.vertical) {
+        // It splashes where it lands, and what splashes falls back.
+        if (lit > 0.5 && b.foot && Math.random() < g * 38) this.fx.put('dot', q.x + (Math.random() - 0.5) * 26, q.y + b.len - 5, { add: false, vx: (Math.random() - 0.5) * 280, vy: -90 - Math.random() * 230, g: 820, life: 0.5 + Math.random() * 0.3, s0: 0.12 + Math.random() * 0.14, s1: 0.04, tint: Math.random() < 0.4 ? 0xffc063 : 0xf57a28 });
+        if (lit > 0.5 && Math.random() < g * 5) this.fx.put('smoke', q.x + (Math.random() - 0.5) * 44, q.y + b.len - 12, { add: false, vx: (Math.random() - 0.5) * 30, vy: -44 - Math.random() * 30, life: 1.5, s0: 0.2, s1: 0.8, a: 0.17, tint: 0x9a8f96 });
+        return;
+      }
       if (on && Math.random() < g * 16) {
-        const q = L.beams[i];
         const u = Math.random() * q.len;
         this.fx.put('spark', q.vertical ? q.x : q.x + u, q.vertical ? q.y + u : q.y, { vx: q.vertical ? (Math.random() - 0.5) * 240 : 0, vy: q.vertical ? 0 : (Math.random() - 0.5) * 240, aim: true, life: 0.22, s0: 0.3, s1: 0.1, tint: this.pal.glow });
       }
@@ -893,6 +1016,7 @@ export class Stage {
       const top = y - (this.pal.mist && l !== this.flood ? 150 : 48);
       setQuad(l.mesh.geometry, a, top, b, Math.max(top + 10, cy + hh + 30), [0, top - y, 1, Math.max(top + 10, cy + hh + 30) - y]);
       (l.group.uniforms.uRip as Float32Array).set(this.ripples);
+      (l.group.uniforms.uBody as Float32Array).set(l === this.flood ? this.breach : [0, 1, 0, 0]);
       l.group.update();
     };
     for (const l of this.liquids) show(l, l.y, l.x, l.x + l.w);
@@ -900,6 +1024,7 @@ export class Stage {
       if (sim.L.rise) {
         this.floodY = sim.riseOn ? sim.riseY : damp(this.floodY, (sim.L.rise.y0 ?? 0) + 700, 0.7, dt);
         // Water knows no edge: wherever the frame looks, it stands at the same height.
+        (this.flood.group.uniforms.uGrid as Float32Array)[2] = 1;
         if (sim.riseOn || this.floodY < sim.L.rise.y0 + 400) show(this.flood, this.floodY, -400, sim.L.w + 400);
         else this.flood.mesh.visible = false;
       }
@@ -909,10 +1034,33 @@ export class Stage {
         const on = sim.bossOn && b.hp > 0;
         // It wells up from below when the guardian comes and drains away when it falls.
         this.bossY = damp(this.bossY > 9e4 ? A.floor + 520 : this.bossY, on ? (b.water > 0 ? b.water : A.floor + 70) : A.floor + 520, on ? (b.st === 0 ? 5 : 40) : 1.6, dt);
-        if (on || this.bossY < A.floor + 500) show(this.flood, this.bossY, -400, sim.L.w + 400);
+        // How much of it stands in the surface: nothing when it is wholly above or wholly below.
+        const cut = clamp((168 - Math.abs(this.bossY - (b.y + 62))) / 70, 0, 1) * (b.hp > 0 ? 1 : 0);
+        this.breach[2] = damp(this.breach[2], cut, 12, dt);
+        this.breach[0] = b.x;
+        this.breach[1] = 122;
+        if (this.breach[2] > 0.2 && this.bossY < cy + hh + 40) {
+          const v = 0.4 + Math.min(1.6, Math.hypot(b.vx, b.vy) / 260);
+          if (Math.random() < dt * 34 * this.breach[2] * v) {
+            const side = Math.random() < 0.5 ? -1 : 1;
+            this.fx.put('drop', b.x + side * (90 + Math.random() * 60), this.bossY - 2, { vx: side * (30 + Math.random() * 130), vy: -70 - Math.random() * 190 * v, g: 900, aim: true, life: 0.6, s0: 0.3, s1: 0.14, a: 0.9, tint: 0xd2fbff });
+          }
+          if (Math.random() < dt * 9 * this.breach[2]) this.fx.put('smoke', b.x + (Math.random() - 0.5) * 260, this.bossY - 8, { add: false, vx: (Math.random() - 0.5) * 60, vy: -18, life: 1.3, s0: 0.24, s1: 0.7, a: 0.2, tint: 0xcdf4f4 });
+          if ((this.breach[3] -= dt) < 0) {
+            this.breach[3] = 0.42;
+            this.ripple(b.x + (this.ripI % 2 ? 90 : -90), 9 + 7 * v);
+          }
+        }
+        if (on || this.bossY < A.floor + 500) {
+          // The lake lies in front of the arena, so its rock stands in it.
+          (this.flood.group.uniforms.uGrid as Float32Array)[2] = 0;
+          show(this.flood, this.bossY, -400, sim.L.w + 400);
+        }
       }
     }
   }
+  /** The guardian of the water in its surface: where, half its width, how much of it, time to the next wave. */
+  private breach = [0, 1, 0, 0];
   private floodY = 1e5;
   private bossY = 1e5;
 

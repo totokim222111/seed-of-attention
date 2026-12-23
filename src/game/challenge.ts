@@ -218,7 +218,7 @@ export class Challenge implements Scene {
     c.feel.motion(sim, dt * slow);
     this.lines?.frame(this.cat, dt, live);
     c.hud.life(a.hp, a.maxHp, a.breath);
-    c.hud.frame(dt, c.stage.lowness(sim.actors[0].y));
+    c.hud.frame(dt, c.stage.lowness(sim));
     c.hud.ask(live ? (this.speed > 1 ? '천천히 보기' : '빨리 보기') : null, c.stage.cam.w - 92, c.stage.cam.h - 22);
   }
   private end(where: string) {

@@ -40,9 +40,9 @@ export class CatRig {
   /** Curled up and asleep until something wakes it. */
   rest = 0;
   /** The warm light beside it: direction, and how much of it reaches the fur. */
-  private lx = 0;
-  private ly = -1;
-  private lk = 0;
+  lx = 0;
+  ly = -1;
+  lk = 0;
   /** Where the eyes are. They follow the light whenever nothing else needs them. */
   private gx = 0;
   private gy = 0;
@@ -142,7 +142,8 @@ export class CatRig {
     return [a.x + (x * c - y * s) * a.face, a.y + x * s + y * c];
   }
 
-  draw(a: Actor, glow = 1) {
+  /** Only the cat itself. Its halo, its rim of light and its contour are added where it is shown. */
+  draw(a: Actor) {
     const { c, scale, look } = this;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, this.canvas.width, this.canvas.height);
@@ -227,8 +228,8 @@ export class CatRig {
       const ux = this.lx / l,
         uy = this.ly / l;
       const warm = c.createLinearGradient(ux * 30, uy * 26, -ux * 12, -uy * 12);
-      warm.addColorStop(0, `rgba(255,206,112,${0.78 * this.lk})`);
-      warm.addColorStop(0.55, `rgba(255,222,160,${0.24 * this.lk})`);
+      warm.addColorStop(0, `rgba(255,214,140,${0.2 * this.lk})`);
+      warm.addColorStop(0.55, `rgba(255,226,172,${0.09 * this.lk})`);
       warm.addColorStop(1, 'rgba(255,230,180,0)');
       c.fillStyle = warm;
       c.fillRect(-S / 2, -S / 2, S, S);
@@ -241,18 +242,6 @@ export class CatRig {
     this.drawFace(a, hx, hy, tilt, atk);
     c.restore();
 
-    // 7. halo goes beneath everything already painted
-    c.save();
-    c.globalCompositeOperation = 'destination-over';
-    c.globalAlpha = 0.5 * glow;
-    const halo = c.createRadialGradient(0, -4, 6, 0, -4, 76);
-    halo.addColorStop(0, look.shade);
-    halo.addColorStop(0.3, look.shade + '66');
-    halo.addColorStop(0.62, look.shade + '1f');
-    halo.addColorStop(1, look.shade + '00');
-    c.fillStyle = halo;
-    c.fillRect(-S / 2, -S / 2, S, S);
-    c.restore();
   }
 
   private torso(hip: P, back: P, chest: P) {

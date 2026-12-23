@@ -253,7 +253,7 @@ export class Feel {
         }
         break;
       case 'slam':
-        fx.put('ring', e.x, e.y, { s0: 0.5, s1: 3.2, life: 0.4, flat: 3, tint: 0xffd6c8 });
+        fx.put('swell', e.x, e.y, { s0: 0.4, s1: 1.9, life: 0.36, a: 0.8, flat: 1.5, tint: 0xffe2d2 });
         for (let i = 0; i < 12; i++) fx.put('smoke', e.x + (Math.random() - 0.5) * 160, e.y - 8, { add: false, vx: (Math.random() - 0.5) * 420, vy: -Math.random() * 130, drag: 3, life: 0.7, s0: 0.3, s1: 0.9, a: 0.42, tint: 0xc3cec6 });
         snd.fxPlay('slam_boom', e.a ? 0.95 : 0.5, 0.9);
         snd.thump(110, 32, 0.32, 0.7);
@@ -380,7 +380,7 @@ export class Feel {
         fx.put('smoke', b.x + d * (40 + Math.random() * 70), floor - 8, { add: false, vx: d * (120 + Math.random() * 520), vy: -20 - Math.random() * 190, drag: 2.6, life: 1.1, s0: 0.4, s1: 1.5, a: 0.46, tint: 0xc3cec6 });
         if (i < 14) fx.put('shard', b.x + (Math.random() - 0.5) * 200, floor - 10, { add: false, vx: (Math.random() - 0.5) * 620, vy: -240 - Math.random() * 460, g: 1100, vr: 8, life: 1.1, s0: 0.62, s1: 0.3, tint: 0x9aa79e });
       }
-      fx.put('ring', b.x, floor, { s0: 0.6, s1: 3.6, life: 0.42, a: 0.5, flat: 3, tint: 0xffe8d8 });
+      fx.put('swell', b.x, floor, { s0: 0.6, s1: 3, life: 0.46, a: 0.8, flat: 1.5, tint: 0xffe8d8 });
       snd.fxPlay('slam_boom', 1, 0.78, 0, 0.5);
       snd.thump(120, 28, 0.5, 0.9);
       stage.shake(17, 0.5);

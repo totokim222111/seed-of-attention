@@ -22,6 +22,9 @@ interface ShotView {
   c: Container; a: Sprite; b: Sprite; ring: Sprite;
 }
 const BOSS_H: Record<BossKind, number> = { husk: 250, leviathan: 370, archon: 310, heart: 330, oracle: 330 };
+/** How much added light a guardian's own colours can bear before its drawing burns away. Pale ones take a stain instead. */
+const PALE: Record<BossKind, number> = { husk: 0.3, leviathan: 0.8, archon: 0.5, heart: 0.8, oracle: 0.36 };
+const stain = (k: number) => (255 << 16) | (Math.round(lerp(255, 128, k)) << 8) | Math.round(lerp(255, 146, k));
 
 export class Creatures {
   private foes: FoeView[] = [];
@@ -33,6 +36,9 @@ export class Creatures {
   private hot: Mesh<any, any> | null = null;
   private base = new Float32Array(0);
   private bossGlow: Sprite | null = null;
+  /** A soft dark behind the guardian. It parts the body from the forest and lies on the ground as its shadow. */
+  private bossShade: Sprite | null = null;
+  private sign = 0;
   private shell: Sprite | null = null;
   private pose = { sx: 1, sy: 1, rot: 0, dir: -1, open: 0, shake: 0, lift: 0 };
   private t = 0;
@@ -50,8 +56,8 @@ export class Creatures {
     this.foes = [];
     this.pool = [];
     this.rays = [];
-    this.bossC = this.body = this.hot = this.bossGlow = this.shell = null;
-    this.bossGone = 0;
+    this.bossC = this.body = this.hot = this.bossGlow = this.bossShade = this.shell = null;
+    this.bossGone = this.sign = 0;
     this.leave = false;
     this.left = 0;
     this.came = false;
@@ -113,8 +119,13 @@ export class Creatures {
     const glow = new Sprite(stamp('glow'));
     glow.anchor.set(0.5);
     glow.blendMode = 'add';
-    glow.scale.set(5.2);
+    glow.scale.set(4.4);
     glow.alpha = 0.3;
+    const shade = new Sprite(stamp('glow'));
+    shade.anchor.set(0.5);
+    shade.tint = 0x010f16;
+    shade.scale.set((BOSS_H[b.k] / 64) * 1.5, (BOSS_H[b.k] / 64) * 1.25);
+    shade.alpha = 0.66;
     const shell = new Sprite(stamp('claw'));
     shell.anchor.set(0.375, 0.5);
     shell.blendMode = 'add';
@@ -123,12 +134,17 @@ export class Creatures {
     this.body = body;
     this.hot = hot;
     this.bossGlow = glow;
+    this.bossShade = shade;
     this.shell = shell;
-    c.addChild(glow, body, hot, shell);
+    c.addChild(shade, glow, body, hot, shell);
     life.addChild(c);
     this.pose.dir = b.dir;
   }
 
+  /** How much of the guardian can be seen right now. */
+  get shown() {
+    return this.bossC?.visible ? this.bossC.alpha : 0;
+  }
   react(id: number, power: number) {
     const f = this.foes[id];
     if (f) f.v += power;
@@ -231,7 +247,8 @@ export class Creatures {
     const t = this.t;
     const dead = b.hp <= 0;
     if (dead) this.bossGone = Math.min(1, this.bossGone + dt * 0.42);
-    c.visible = this.bossGone < 1;
+    // Until someone steps into its place it is nowhere to be seen, not even through the rock.
+    c.visible = this.bossGone < 1 && (b.st !== 0 || sim.bossOn || this.leave);
     if (!c.visible) return;
     let sx = 1,
       sy = 1,
@@ -362,12 +379,15 @@ export class Creatures {
     c.scale.set(come?.k ?? 1);
     this.left = this.leave ? Math.min(1, this.left + dt * 3.4) : 0;
     c.alpha = (dead ? 1 - this.bossGone ** 2 : (come?.a ?? 1)) * (1 - this.left);
-    body.tint = come?.tint ?? 0xffffff;
-    hot.alpha = come && come.hot > 0 ? come.hot : b.hit > 0 ? 0.34 : dead ? 0.1 + 0.06 * Math.sin(t * 8) + this.bossGone * 0.55 : wind ? 0.12 + 0.12 * Math.sin(t * 26) : damp(hot.alpha, 0, 16, g);
+    const pale = PALE[b.k];
+    this.sign = damp(this.sign, wind && !dead ? 0.62 + 0.38 * Math.sin(t * 26) : 0, 22, g);
+    body.tint = come?.tint ?? stain(this.sign * (1 - pale * 0.6));
+    hot.alpha = come && come.hot > 0 ? come.hot * (0.4 + pale * 0.6) : b.hit > 0 ? 0.36 * pale : dead ? 0.1 + 0.06 * Math.sin(t * 8) + this.bossGone * 0.55 : wind ? this.sign * 0.22 * pale : damp(hot.alpha, 0, 16, g);
     hot.tint = b.hit > 0 || dead || come ? 0xffffff : HURT;
     const gl = this.bossGlow!;
     gl.tint = p.open > 0.3 ? GOLD : wind ? HURT : this.stage.pal.glow;
-    gl.alpha = (0.26 + p.open * 0.5 + (wind ? 0.14 : 0)) * (come?.glow ?? 1);
+    gl.alpha = (0.24 + p.open * 0.2 + (wind ? 0.14 : 0)) * (come?.glow ?? 1);
+    this.bossShade!.rotation = -c.rotation;
     if (p.open > 0.4 && Math.random() < dt * 26) this.stage.fx.put('dot', b.x + (Math.random() - 0.5) * b.rx * 1.6, b.y + (Math.random() - 0.5) * b.ry * 1.4, { vy: -70, life: 0.9, s0: 0.34, s1: 0, tint: GOLD });
     const sh = this.shell!;
     const mem = b.k === 'husk' && b.mem !== 0;

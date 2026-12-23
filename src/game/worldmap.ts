@@ -143,10 +143,28 @@ function paint(L: Level, m: Memory, k: number, top: number, w: number, h: number
     ground.putImageData(img, i0, 0);
   };
   const due = Array.from({ length: Math.ceil(c.width / STRIP) }, (_, i) => i * STRIP).sort((a, b) => Math.abs(b + STRIP / 2 - from * k * s) - Math.abs(a + STRIP / 2 - from * k * s));
+  // Light spreads from the cat to both sides and never shows the edge of a strip. All in pixels of the page.
+  const SOFT = 90,
+    still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let lo = from * k,
+    hi = lo,
+    a = lo,
+    b = lo;
   const unfold = () => {
     const t = performance.now();
-    while (due.length && performance.now() - t < 9) strip(due.pop()!);
-    if (due.length && (c.isConnected || !c.parentNode)) requestAnimationFrame(unfold);
+    while (due.length && performance.now() - t < 9) {
+      const i = due.pop()!;
+      strip(i);
+      lo = Math.min(lo, i / s);
+      hi = Math.max(hi, (i + STRIP) / s);
+    }
+    const l = lo <= 0 ? -SOFT : lo,
+      r = hi >= w ? w + SOFT : hi;
+    a += (l - a) * (still ? 1 : 0.16);
+    b += (r - b) * (still ? 1 : 0.16);
+    const open = !due.length && a - l < 2 && r - b < 2;
+    for (const e of [c, over]) e.style.maskImage = open ? '' : `linear-gradient(90deg, transparent ${a.toFixed(1)}px, #000 ${(a + SOFT).toFixed(1)}px, #000 ${(b - SOFT).toFixed(1)}px, transparent ${b.toFixed(1)}px)`;
+    if (!open && (c.isConnected || !c.parentNode)) requestAnimationFrame(unfold);
   };
   unfold();
   g.setTransform(k * s, 0, 0, k * s, 0, -top * k * s);
@@ -215,7 +233,10 @@ export function atlas(a: Atlas, id: string): Page {
   const sheet = document.createElement('div');
   sheet.className = 'sheet';
   scroll.append(sheet);
-  body.append(tabs, found, scroll);
+  const air = document.createElement('i');
+  air.className = 'air';
+  air.style.backgroundImage = `url(/assets/v17/bg_${L.biome}.webp)`;
+  body.append(air, tabs, found, scroll);
   const spots: HTMLButtonElement[] = [];
 
   /** Sizes are only known once the page stands. */

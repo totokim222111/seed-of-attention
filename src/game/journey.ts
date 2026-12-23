@@ -230,7 +230,7 @@ export class Journey implements Scene {
     this.bossHud(dt);
     this.follow();
     c.hud.thread.frame(dt, this.lead.part);
-    c.hud.frame(dt, c.stage.lowness(p.y));
+    c.hud.frame(dt, c.stage.lowness(sim));
   }
 
   /** Death costs a second, not a loading screen: the light carries the cat back and the world is as it was. */

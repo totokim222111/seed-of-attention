@@ -279,8 +279,8 @@ export class Lead {
       const dx = g.x - a.x,
         dy = g.y - (a.y - 14),
         d = Math.hypot(dx, dy) || 1;
-      if (d < 52) {
-        const k = (52 - d) * 46 * dt;
+      if (d < 68) {
+        const k = (68 - d) * 46 * dt;
         g.vx += (dx / d) * k;
         g.vy += (dy / d - 0.5) * k;
       }
@@ -296,8 +296,8 @@ export class Lead {
     const dx = p.x - a.x,
       dy = p.y - a.y,
       l = Math.hypot(dx, dy) || 1;
-    let x = a.x + (dx / l) * 56 + a.vx * 0.2,
-      y = a.y - 46 + (dy / l) * 24 + a.vy * 0.1;
+    let x = a.x + (dx / l) * 68 + a.vx * 0.2,
+      y = a.y - 56 + (dy / l) * 24 + a.vy * 0.1;
     if (sim.L.sdf.at(x, y) < 18) {
       x = a.x + (dx / l) * 16;
       y = a.y - 40;
@@ -332,7 +332,7 @@ export class Lead {
     // first back to the cat, so the flight begins where the player is looking
     if (this.modeT < 0.32) {
       g.tx = ax;
-      g.ty = ay - 22;
+      g.ty = ay - 58;
       g.pull = 110;
       return false;
     }
