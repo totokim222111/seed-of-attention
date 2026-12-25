@@ -219,8 +219,10 @@ export class Sim {
       if (this.riseOn) {
         const gap = this.riseY - lead.y;
         // The flood keeps pressure without ever becoming unfair: it waits a little when close, hurries when far.
-        const pace = gap > 520 ? 2.1 : gap > 330 ? 1.25 : gap < 130 ? 0.62 : 1;
-        this.riseY = Math.max(L.rise.y1, this.riseY - L.rise.speed * pace * DT);
+        const pace = gap > 520 ? 2.1 : gap > 330 ? 1.25 : gap < 110 ? 0.4 : gap < 200 ? 0.7 : 1;
+        // Every petal lost makes it slower: sure feet are chased to the top, unsure ones get the time they need.
+        const mercy = 0.4 + 0.6 * clamp(lead.hp / lead.maxHp, 0, 1);
+        this.riseY = Math.max(L.rise.y1, this.riseY - L.rise.speed * pace * mercy * DT);
         if (lead.y < L.rise.topY) {
           this.riseOn = false;
           this.flags.add('rise-done');
@@ -408,10 +410,15 @@ export class Sim {
       if (p.kind === 'ability') this.skills[p.ability!] = true;
       this.emit('pickup', p.x, p.y, 0, 0, p.id, who);
     }
-    if (a.ground && a.plat < 0 && a.ny < -0.8) {
+    // A branch stays where it is, so it is as good a place to come back to as the ground. Leaves and movers are not.
+    const perch = a.ground && a.plat >= 0 && L.plats[a.plat].kind === 'branch';
+    if (a.ground && (perch || a.plat < 0) && a.ny < -0.8) {
       a.safeT += DT;
-      if (a.safeT > 0.12 && L.sdf.at(a.x - 34, a.y + R + 10) < 4 && L.sdf.at(a.x + 34, a.y + R + 10) < 4 && !this.nearHazard(a.x, a.y)) {
-        a.safeX = a.x;
+      // While the water rises even the edge of a ledge counts, or one slip near the top would undo the whole climb.
+      const wide = this.riseOn ? 12 : 34;
+      if (a.safeT > 0.12 && (perch || (L.sdf.at(a.x - wide, a.y + R + 10) < 4 && L.sdf.at(a.x + wide, a.y + R + 10) < 4)) && !this.nearHazard(a.x, a.y)) {
+        // Never come back to the very tip of a branch, where the first step is another fall.
+        a.safeX = perch ? clamp(a.x, L.plats[a.plat].x + 22, L.plats[a.plat].x + L.plats[a.plat].w - 22) : a.x;
         a.safeY = a.y;
         a.safeT = 0;
       }
@@ -420,7 +427,8 @@ export class Sim {
 
   private nearHazard(x: number, y: number) {
     for (const h of this.L.hazards) if (x > h.x - 60 && x < h.x + h.w + 60 && Math.abs(y - h.y) < 90) return true;
-    return this.riseOn;
+    // A ledge above the flood is a real rest: whoever slips further up starts again from there, not from the bottom.
+    return this.riseOn && this.riseY - y < 120;
   }
 
   private leave(a: Actor) {
@@ -727,7 +735,7 @@ export class Sim {
     a.launchT = 0;
     a.inv = 1.2;
     a.warp = 0.34;
-    if (why === 'flood' && this.L.rise) this.riseY = Math.max(this.riseY, a.safeY + 210);
+    if (why === 'flood' && this.L.rise) this.riseY = Math.max(this.riseY, a.safeY + 400);
     this.emit('return', a.x, a.y, 0, 0, why, who);
   }
 

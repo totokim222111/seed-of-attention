@@ -31,6 +31,8 @@ export interface SaveData {
   hand: Trace;
   /** The latest exam, gate by gate. */
   report: Report | null;
+  /** The latest rehearsal of the exam, taken before the journey was over. It opens nothing and closes nothing. */
+  trial: Report | null;
   steps: number;
   shown: number;
   time: number;
@@ -42,7 +44,7 @@ export interface SaveData {
 }
 export const noTaught = (): Record<GateKind, number> => ({ hop: 0, double: 0, wall: 0, bash: 0, dash: 0, fight: 0, mix: 0 });
 export const newSave = (): SaveData => ({
-  v: 17, region: 'pond', shrine: '', got: [], doors: [], bells: [], bosses: [], seen: [], shrines: [], trail: {}, drops: {}, taught: noTaught(), dreams: [], hand: newTrace(), report: null, steps: 0, shown: 0, time: 0, deaths: 0, falls: 0, passed: false, finished: false,
+  v: 17, region: 'pond', shrine: '', got: [], doors: [], bells: [], bosses: [], seen: [], shrines: [], trail: {}, drops: {}, taught: noTaught(), dreams: [], hand: newTrace(), report: null, trial: null, steps: 0, shown: 0, time: 0, deaths: 0, falls: 0, passed: false, finished: false,
 });
 export function loadSave(): SaveData | null {
   try {

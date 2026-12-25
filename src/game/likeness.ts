@@ -76,6 +76,11 @@ export function reportCard(r: Report, you: Trace): HTMLElement {
     li.innerHTML = `<b>${GATE_NAME[g.kind]}</b><span>${how}</span><em>${Math.round(g.sec)}초</em>`;
     ol.append(li);
   }
+  // Without a journey there is no hand to compare the cat with.
+  if (!you.moves) {
+    box.append(ol);
+    return box;
+  }
   const side = document.createElement('div');
   const h = document.createElement('h3');
   h.textContent = '손버릇';

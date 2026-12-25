@@ -507,7 +507,8 @@ export class Journey implements Scene {
   private approach(b: Boss, A: NonNullable<Level['boss']>, dt: number) {
     const { c, sim, save } = this;
     const a = sim.actors[0];
-    const inside = a.x > A.x0 + 150 && a.x < A.x1 - 60 && a.y > A.ceil;
+    // Once the trembling has begun, running on to the far end does not end it. Only turning back does.
+    const inside = a.x > A.x0 + 150 && (a.x < A.x1 - 60 || this.hold >= 0) && a.y > A.ceil;
     const met = 'met:' + b.k;
     if (!inside) {
       // Whoever turns back at the threshold leaves the trembling behind.

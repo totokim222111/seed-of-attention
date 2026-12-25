@@ -5,7 +5,7 @@ import { newTrace, Watch } from '../ai/hand';
 import { isJump, N_ACT, readAction, HOLD } from '../ai/actions';
 import { observe } from '../ai/obs';
 import { BOSS_NAME, bossArena } from '../core/arena';
-import { GATE_KINDS, GATE_NAME, makeCourse, passed, type Course, type GateKind } from '../core/course';
+import { GATE_KINDS, GATE_NAME, GATE_NEEDS, makeCourse, passed, type Course, type GateKind } from '../core/course';
 import type { Ability } from '../core/level';
 import { clamp, lerp } from '../core/math';
 import { DT, newActor, noInput, Sim, type Inp, type Snap } from '../core/sim';
@@ -53,8 +53,15 @@ export class Exam implements Scene {
   private finish!: (ok: boolean) => void;
   readonly over: Promise<boolean>;
 
-  constructor(readonly c: Ctx, readonly dreamer: Dreamer, readonly save: SaveData) {
+  /**
+   * A rehearsal can be taken at any time, from a shrine or from the title. The journey does not notice it, and what the cat
+   * learns on the way stays. Without a journey there is nothing to write down either.
+   */
+  constructor(readonly c: Ctx, readonly dreamer: Dreamer, readonly save: SaveData, readonly trial = false, readonly known = true) {
     this.over = new Promise((ok) => (this.finish = ok));
+  }
+  private write() {
+    if (this.known) writeSave(this.save);
   }
   async begin() {
     const { c } = this;
@@ -83,11 +90,13 @@ export class Exam implements Scene {
     c.snd.play('spire');
     c.snd.tone(18000);
     this.box.hidden = false;
-    this.box.className = 'exam';
+    // The name of the first gate waits until the title above the road is gone.
+    this.box.className = 'exam hush';
     this.header();
     await veil(false, 700);
     if (this.gone) return;
-    c.hud.region('손을 놓는 시험', '이제 고양이 혼자 달립니다', true);
+    if (this.trial) c.hud.region('일곱 관문 시험', '지금까지 배운 것만으로 혼자 달립니다', true);
+    else c.hud.region('손을 놓는 시험', '이제 고양이 혼자 달립니다', true);
     this.t = 0;
   }
   private get kind() {
@@ -146,7 +155,10 @@ export class Exam implements Scene {
     this.run.speed = this.fast && this.mode === 'run' ? 2.2 : 1;
     c.input.aimFrom = this.mode === 'teach' && a.bashT >= 0 ? c.stage.screen(...c.stage.bashAt(sim, a)) : null;
     const slow = this.run.run(dt, () => this.step());
-    if (this.mode === 'wait' && this.t > 3) this.mode = 'run';
+    if (this.mode === 'wait' && this.t > 3) {
+      this.mode = 'run';
+      this.box.classList.remove('hush');
+    }
     if (this.mode === 'down' && this.t > 1.1) {
       if (this.lead && this.lead < 3) this.show();
       else if (this.lead || this.fails >= 2) this.offer();
@@ -217,12 +229,20 @@ export class Exam implements Scene {
     this.cat.still = 0;
     this.header();
   }
+  /** Leaves a rehearsal half way. Nothing is written down. */
+  quit() {
+    this.mode = 'done';
+    this.finish(false);
+  }
   private async pass() {
     this.box.hidden = true;
-    this.save.passed = true;
-    this.save.falls = this.falls;
-    this.save.report = this.report;
-    writeSave(this.save);
+    if (this.trial) this.save.trial = this.report;
+    else {
+      this.save.passed = true;
+      this.save.falls = this.falls;
+      this.save.report = this.report;
+    }
+    this.write();
     this.c.hud.region('혼자서 해냈다', this.skipped ? `일곱 관문 가운데 ${7 - this.skipped}곳을 건넜다` : this.falls ? `${this.falls}번 넘어지고, ${this.falls}번 다시 일어났다` : '한 번도 넘어지지 않았다', true);
     this.mode = 'wait';
     this.t = -99;
@@ -232,11 +252,14 @@ export class Exam implements Scene {
   private offer() {
     this.mode = 'choice';
     const name = GATE_NAME[this.kind];
+    // Before the journey has given an ability away, the player may not know it either. Going round comes first then.
+    const met = GATE_NEEDS[this.kind].every((k) => this.save.got.some((g) => g.endsWith(':' + k)));
+    const show = { label: '직접 보여 주기', main: met, note: met ? '이 관문을 네가 건너면 고양이가 다시 배웁니다' : '여정에서 아직 얻지 않은 능력이 필요해요', run: () => { this.c.panel.close(); this.lead = 0; this.show(); this.c.hud.whisper('끝까지 건너가 보자.'); } };
+    const round = { label: '이 관문은 돌아가기', main: !met, note: '건너지 못한 관문으로 남습니다', run: () => { this.c.panel.close(); this.around(); } };
     this.c.panel.show({
-      title: '고양이가 멈칫합니다', text: `${josa(name, '이', '가')} 아직 어려운가 봐요. 한 번 더 보여 주면 바로 떠올릴 수 있어요.`,
+      title: '고양이가 멈칫합니다', text: met ? `${josa(name, '이', '가')} 아직 어려운가 봐요. 한 번 더 보여 주면 바로 떠올릴 수 있어요.` : `${josa(name, '은', '는')} 아직 함께 배우지 않았어요. 여정을 더 걸으면 이 관문도 건널 수 있습니다.`,
       items: [
-        { label: '직접 보여 주기', main: true, note: '이 관문을 네가 건너면 고양이가 다시 배웁니다', run: () => { this.c.panel.close(); this.lead = 0; this.show(); this.c.hud.whisper('끝까지 건너가 보자.'); } },
-        ...(this.tried >= 4 ? [{ label: '이 관문은 돌아가기', note: '건너지 못한 관문으로 남습니다', run: () => { this.c.panel.close(); this.around(); } }] : []),
+        ...(met ? [show, ...(this.trial || this.tried >= 4 ? [round] : [])] : [round, show]),
         { label: '믿고 지켜보기', run: () => { this.c.panel.close(); this.fails = 0; this.again(); this.mode = 'run'; } },
       ],
       back: () => { this.c.panel.close(); this.fails = 0; this.again(); this.mode = 'run'; },
@@ -269,7 +292,7 @@ export class Exam implements Scene {
     this.save.taught[k]++;
     this.report.gates[this.gate].helped = true;
     this.save.shown += this.shown.length;
-    writeSave(this.save);
+    this.write();
     for (const s of this.shown) this.dreamer.show(s.obs, s.act, k);
     this.dreamer.want({ [k]: (this.dreamer.ways[k] ?? 0) + 6 }, {}, this.save.hand);
     const tell = this.box.querySelector('small')!;

@@ -42,7 +42,6 @@
 #enter-landscape,
 #pond-return {
   pointer-events: auto;
-  touch-action: manipulation;
   min-height: 44px;
   padding: 0 17px;
   color: #ffedbc;
