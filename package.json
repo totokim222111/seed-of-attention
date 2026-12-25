@@ -1,6 +1,6 @@
 {
   "name": "seed-of-attention",
-  "version": "17.2.1",
+  "version": "17.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,6 +11,7 @@
     "make:traces": "esbuild scripts/make_traces.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/make_traces.mjs --log-level=warning && node node_modules/.cache/make_traces.mjs",
     "check:touch": "node scripts/check_touch.mjs",
     "check:world": "esbuild scripts/check_world.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/check_world.mjs --log-level=warning && node node_modules/.cache/check_world.mjs",
+    "check:hands": "esbuild scripts/check_hands.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/check_hands.mjs --log-level=warning && node node_modules/.cache/check_hands.mjs",
     "check:cat": "esbuild scripts/check_cat.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/check_cat.mjs --log-level=warning && node node_modules/.cache/check_cat.mjs",
     "check:players": "esbuild scripts/check_players.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/check_players.mjs --log-level=warning && node node_modules/.cache/check_players.mjs",
     "deploy:pages": "npm run build && npx wrangler pages deploy dist --project-name seed-of-attention"

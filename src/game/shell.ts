@@ -32,6 +32,11 @@ export class Shell {
   private title = $('title-overlay');
   private away: ReturnType<typeof setTimeout> | null = null;
   readonly dreamer = new Dreamer();
+  /** A rehearsal is running that began at a shrine. */
+  private get back() {
+    return this.scene instanceof Exam && this.scene.trial && this.resting;
+  }
+  private resting = false;
   private guest: { head: Float32Array; info: BrainInfo; name: string } | null = null;
 
   constructor(readonly c: Ctx, readonly land: { enter(): Promise<void>; leave(): void }) {
@@ -47,6 +52,7 @@ export class Shell {
     $('btn-title-settings').onclick = () => this.settings(() => c.panel.close());
     $('btn-title-challenges').onclick = () => this.view('challenges');
     $('btn-challenge-back').onclick = () => this.view('home');
+    $('btn-title-exam').onclick = () => void this.rehearse();
     $('btn-title-endless').onclick = () => void this.solo(ENDLESS);
     $('btn-title-daily').onclick = () => void this.solo('daily');
     $('btn-title-leaderboard').onclick = () => void this.ranking(ENDLESS);
@@ -83,7 +89,7 @@ export class Shell {
     $('title-home').classList.toggle('hidden', v !== 'home');
     $('title-challenges').classList.toggle('hidden', v !== 'challenges');
     this.title.querySelector<HTMLElement>('.title-content')!.dataset.view = v;
-    if (v !== 'home') $('btn-title-endless').focus({ preventScroll: true });
+    if (v !== 'home') $('btn-title-exam').focus({ preventScroll: true });
   }
   private home() {
     this.save = loadSave();
@@ -242,6 +248,71 @@ export class Shell {
     s.finished = true;
     writeSave(s);
     await this.ending(s);
+  }
+  /** The seven gates at any time, with whatever the cat knows by now. From a shrine it ends at the shrine again. */
+  private async rehearse(j: Journey | null = null) {
+    if (!j && this.title.inert) return;
+    this.title.inert = true;
+    this.c.snd.unlock();
+    void this.land.enter();
+    try {
+      await this.dreamer.wake();
+    } catch {
+      this.title.inert = !!j;
+      this.c.panel.show({ title: '고양이가 깨어나지 못했어요', text: '연결을 확인하고 다시 시도해 주세요.', items: [{ label: '돌아가기', main: true, run: () => this.c.panel.close() }] });
+      return;
+    }
+    await veil(true, 400);
+    const place = j?.sim.L.id;
+    this.resting = !!j;
+    j?.leave();
+    this.title.hidden = true;
+    const s = j?.save ?? this.save ?? newSave();
+    for (let again = true; again; ) {
+      const past = s.trial;
+      const e = new Exam(this.c, this.dreamer, s, true, !!this.save);
+      this.scene = e;
+      await e.begin();
+      const through = await e.over;
+      if (this.scene !== e) return;
+      await veil(true);
+      if (this.scene !== e) return;
+      e.leave();
+      if (this.save) this.dreamer.keep();
+      if (!through) break;
+      again = await this.rehearsed(s, past, !!j);
+      if (this.scene !== e) return;
+      await veil(true, 300);
+    }
+    if (!j) return void this.toTitle();
+    this.scene = j;
+    // The last words of the exam do not follow the cat home.
+    this.c.hud.region('');
+    await j.enter(place!, j.save.shrine, false);
+  }
+  /** The marks of a rehearsal. True when the cat should run once more. */
+  private rehearsed(s: SaveData, past: Report | null, shrine: boolean): Promise<boolean> {
+    const r = s.trial!,
+      n = cleanOf(r),
+      was = past ? cleanOf(past) : -1;
+    const { panel } = this.c;
+    void veil(false, 500);
+    return new Promise((ok) => {
+      const say = (again: boolean) => () => {
+        panel.close();
+        ok(again);
+      };
+      panel.show({
+        title: n === 7 ? '일곱 관문을 모두 한\u00a0번에' : n ? `일곱 관문 가운데 ${n}곳을 한\u00a0번에` : '아직 한\u00a0번에 건넌 곳이 없다',
+        text: `${tally(r)}${was < 0 || was === n ? '' : ` 지난번에는 ${was}곳이었습니다.`} ${hardest(r, s.hand)}`,
+        body: reportCard(r, s.hand), wide: true,
+        items: [
+          { label: shrine ? '쉼터로 돌아가기' : '제목으로', main: true, note: this.save ? '더 보여 주고 꿈꾸게 하면 성적이 달라집니다' : '여정에서 직접 보여 준 것을 고양이가 따라 배웁니다', run: say(false) },
+          { label: '한 번 더 보기', run: say(true) },
+        ],
+        back: say(false),
+      });
+    });
   }
   /** What the cat made of the lessons. The player may go back and teach some more before the last room. */
   private report(s: SaveData, past: Report | null): Promise<boolean> {
@@ -508,6 +579,7 @@ export class Shell {
         { label: '계속하기', main: true, run: () => panel.close() },
         ...(this.journey?.place ? [{ label: '지도', run: () => this.map(() => { panel.close(); this.pause(); }) }] : []),
         { label: '설정', run: () => this.settings(() => { panel.close(); this.pause(); }) },
+        ...(this.back ? [{ label: '시험을 그만두고 쉼터로', run: () => { panel.close(); (this.scene as Exam).quit(); } }] : []),
         { label: '제목으로', note: this.journey ? '여정은 마지막 쉼터에 저장되어 있어요' : undefined, run: () => void this.toTitle() },
       ],
     });
@@ -615,6 +687,7 @@ export class Shell {
     }
     const items: Item[] = [
       { label: '일어나기', main: true, run: () => panel.close() },
+      { label: '일곱 관문 시험 보기', note: s.trial ? `지난번에는 ${cleanOf(s.trial)}곳을 한 번에 건넜어요` : '지금까지 배운 것만으로 어디까지 가는지 봅니다', run: () => { panel.close(); void this.rehearse(j); } },
       { label: '다른 쉼터로', note: `${s.shrines.length}곳을 알고 있어요`, off: s.shrines.length < 2, run: () => this.map(() => this.shrine(id)) },
     ];
     if (s.passed) items.push({ label: '고양이 내보내기', run: () => void this.send(s) });
