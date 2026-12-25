@@ -3,7 +3,7 @@ import type { Ability, BossKind } from '../core/level';
 import { Rng } from '../core/math';
 import { runAction } from './actions';
 import { duelLesson } from './duel';
-import { plainHand, type Hand } from './hand';
+import { plainHand, practised, type Hand } from './hand';
 import { HEAD, headOf, Tutor, type Lesson } from './learn';
 import { Mind } from './mind';
 import { encode, Net, Z } from './net';
@@ -72,7 +72,7 @@ export class School {
     // Easy and hard ways take turns by a counter that never repeats, also when old ways are walked again.
     const turn = this.seed++;
     const s = 5000 + GATE_KINDS.indexOf(kind) * 20011 + n * 17 + turn * 3;
-    const ok = lessonFor(kind, s, 0.12 + 0.8 * ((turn * 0.618) % 1), ALL, 2, out, this.hand);
+    const ok = lessonFor(kind, s, 0.12 + 0.8 * ((turn * 0.618) % 1), ALL, 2, out, practised(this.hand, n));
     if (ok) {
       for (const m of out) if (m.lesson >= 0) this.put(kind, { z: encode(this.net, m.obs, new Float32Array(Z)), act: m.lesson, w: 1 });
       this.gates.set(kind, n + 1);
