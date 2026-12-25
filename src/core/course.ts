@@ -20,6 +20,12 @@ export interface GateSpan {
   way1: number;
 }
 /** A gate is behind the runner once it stands on the last ledge, or on anything past it. Flying over the ledge counts. */
+/**
+ * How far a runner has got, as one number that only grows: the next light of the trail, or a foe struck. A fight keeps the trail
+ * where it is until the last foe falls, so without the blows a cat in the middle of one would count as standing still.
+ */
+export const headway = (s: { way: number; enemies: { hp: number }[] }) => s.enemies.reduce((n, e) => n - Math.max(0, e.hp), s.way * 1000);
+
 export const passed = (g: GateSpan, way: number, a: { x: number; y: number; ground: boolean }) =>
   a.ground && way >= g.way1 && (way > g.way1 || a.x > g.goal[0] || Math.hypot(g.goal[0] - a.x, g.goal[1] - a.y) < 100);
 

@@ -1,4 +1,4 @@
-import { GATE_KINDS, type GateKind } from '../core/course';
+import { GATE_KINDS, headway, type GateKind } from '../core/course';
 import type { Ability, BossKind } from '../core/level';
 import { Rng } from '../core/math';
 import { runAction } from './actions';
@@ -94,13 +94,17 @@ export class School {
     return r.won;
   }
 
-  /** Every topic gets the same share of the night, so new tricks do not push old ones out. */
+  /**
+   * Every topic gets the same share of the night, so new tricks do not push old ones out. What was shown is only a pinch of it: a
+   * player walks one step more before the press, and with a bigger share the cat learns that step instead of the press. Whose cat
+   * it is comes from the hand the dreams are walked with. Only what is shown in the middle of an exam is studied for itself.
+   */
   *study(steps: number, focus?: Topic, trust = 1): Generator<number> {
     const names = [...this.lessons.keys()].filter((k) => this.lessons.get(k)!.length >= 24);
     if (!names.length) return;
     const bag: string[] = [];
     for (const n of names) {
-      const w = n === 'show:' + focus ? trust : n.startsWith('show:') ? 1 : n === focus ? 7 : 3;
+      const w = n === 'show:' + focus && trust > 1 ? trust * 4 : n.startsWith('show:') ? 1 : n === focus ? 28 : 12;
       for (let i = 0; i < w; i++) bag.push(n);
     }
     const tutor = new Tutor(this.net, this.rng);
@@ -159,15 +163,15 @@ export function attempt(net: Net, kind: GateKind, seed: number, d: number): bool
   const mind = new Mind(net);
   const [gx, gy] = sim.L.path[last];
   let still = 0,
-    way = 0;
+    far = headway(sim);
   for (let t = 0; t < 260; t++) {
     const h = mind.held;
     runAction(sim, mind.think(sim, 0).act, h);
     const a = sim.actors[0];
     if (a.dead) return false;
     if (sim.way >= last && a.ground && Math.hypot(gx - a.x, gy - a.y) < 90) return true;
-    if (sim.way > way) {
-      way = sim.way;
+    if (headway(sim) > far) {
+      far = headway(sim);
       still = 0;
     } else if (++still > 45) return false;
   }

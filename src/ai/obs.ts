@@ -243,6 +243,9 @@ export function observe(s: Sim, who: number, held: boolean, o = new Float32Array
   return o;
 }
 
+/** Whether the moment was lived with a foe somewhere in view. */
+export const foeInSight = (o: Float32Array) => o[64] > 0;
+
 /** Left and right are the same lesson. Mirroring doubles every experience. */
 const NEG = [0, 3, 8, 10, 15, 18, 20, 22, 59, 60, 62, 65, 67, 71, 78, 80, 84, 91, 93, 97, 99, 103, 105, 109, 111, 125];
 export function mirrorObs(o: Float32Array, out = new Float32Array(OBS)): Float32Array {

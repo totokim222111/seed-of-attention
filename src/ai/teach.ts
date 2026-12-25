@@ -58,7 +58,7 @@ export function remember(sim: Sim, actions: number[], held: boolean, out: Memory
  * Walk a found way with the player's hand. Now and then a press comes late, just as often as it does when the player plays,
  * and the rest of the way is found again from wherever that led. What the hand did is the lesson, mistakes included.
  */
-function walk(sim: Sim, plan: number[], held: boolean, last: number, hand: Hand, rng: Rng, out: Memory[], most = 4) {
+function walk(sim: Sim, plan: number[], held: boolean, last: number, hand: Hand, rng: Rng, out: Memory[], most = 6) {
   const held0 = held;
   let before = 1,
     late = 0;
@@ -116,10 +116,25 @@ export function lessonFor(kind: GateKind, seed: number, d: number, skills: Abili
   sim.load(root);
   if (!way.ok) return false;
   const rng = new Rng(seed * 7 + 13);
-  // Fights take the longest to think through, so the hand stumbles less often there.
+  // Fights take the longest to think through, so what is found again after a stumble is not stumbled over as often.
   const fight = kind === 'fight';
-  walk(sim, way.actions, false, last, hand, new Rng(seed * 11 + 3), out, fight ? 3 : 6);
+  walk(sim, way.actions, false, last, hand, new Rng(seed * 11 + 3), out);
   const ok: boolean[] = [];
+  if (fight && slips > 0) {
+    slips--;
+    sim.load(root);
+    // The commonest mistake in a fight is to run past it, up to the door that stays shut. From there the way leads back.
+    for (let i = 0, x = -1e9; i < 40 && !sim.actors[0].dead && (i < 4 || sim.actors[0].x > x + 1); i++) {
+      x = sim.actors[0].x;
+      runAction(sim, 1, false);
+    }
+    if (!sim.actors[0].dead) {
+      const door = sim.save(),
+        back = solve(sim, last, false, hand.toll);
+      sim.load(door);
+      if (back.ok) walk(sim, back.actions, false, last, hand, rng, out, 3);
+    }
+  }
   for (let s = 0; s < slips; s++) {
     sim.load(root);
     const cut = rng.int(way.actions.length);
@@ -152,7 +167,7 @@ export function lessonFor(kind: GateKind, seed: number, d: number, skills: Abili
     const back = solve(sim, last, h, hand.toll);
     if (!back.ok) continue;
     sim.load(after);
-    walk(sim, back.actions, h, last, hand, rng, out, fight ? 1 : 4);
+    walk(sim, back.actions, h, last, hand, rng, out, fight ? 3 : 4);
   }
   return true;
 }
