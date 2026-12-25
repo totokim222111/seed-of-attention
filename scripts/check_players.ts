@@ -1,6 +1,7 @@
 /**
  * Do two players raise two different cats?
  *   npm run check:players                      every player below
+ *   npm run check:players -- journeys 5        hands as they were counted on whole journeys; fails when they raise the same cat
  *   npm run check:players -- one <name> <rep>  one player, one line of JSON
  *
  * A simulated player clears practice gates with its own clumsiness and taste. The game's own Watch counts what happened,
@@ -46,9 +47,27 @@ const PLAYERS: Record<string, Player> = {
   nofight: { slop: 0.04, shows: { hop: 10, double: 10, wall: 10, bash: 10, dash: 10, fight: 1 } },
 };
 const ALL: Ability[] = ['double', 'wall', 'bash', 'dash'];
+/**
+ * Practice gates are kinder than the road: the "average" player above goes wrong in 1 leap of 100, the same hand on a journey in 5.
+ * These hands were counted by the game's own Watch while travellers of `check:hands` walked all five regions, five for each
+ * level of steadiness. Tries and slips for hop, double, wall, bash, dash. The walkers stay in a beam they have touched and count it
+ * again and again, which nobody at a keyboard does, so their dashes are set between their hops and what the browser runs counted. The share of blows gone wrong comes from two whole runs
+ * in the browser (usual 29%, slow 38%); the others are set around them.
+ */
+const JOURNEYS: Record<string, { tries: number[]; slips: number[]; fight: number } | null> = {
+  untaught: null,
+  steady: { tries: [47, 40, 15, 9, 30], slips: [0.3, 1, 0, 0, 0.4], fight: 0.18 },
+  sure: { tries: [45, 39, 16, 8, 31], slips: [0.4, 1.4, 0, 0, 0.6], fight: 0.24 },
+  usual: { tries: [60, 56, 17, 7, 43], slips: [1.9, 4.2, 0, 0, 1.6], fight: 0.29 },
+  slow: { tries: [78, 72, 24, 8, 51], slips: [4.7, 7.1, 0.1, 0.2, 3.6], fight: 0.37 },
+  clumsy: { tries: [90, 84, 25, 8, 60], slips: [7.2, 11.3, 0.1, 0, 5.4], fight: 0.45 },
+};
+/** What a whole journey shows a cat, and how much of it is known by each of its four nights. */
+const SHOWN: Record<GateKind, number> = { hop: 120, double: 110, wall: 45, bash: 22, dash: 70, fight: 128, mix: 0 };
 
 function one(name: string, rep: number) {
-  const p = PLAYERS[name];
+  const trip = JOURNEYS[name],
+    p = PLAYERS[name] ?? { slop: 0, shows: 0 };
   const raw = readFileSync('public/assets/ai/mind.f16');
   const net = new Net(Float32Array.from(new Uint16Array(raw.buffer, raw.byteOffset, raw.length / 2), f16));
   const rng = new Rng(rep * 7919 + 11);
@@ -144,7 +163,22 @@ function one(name: string, rep: number) {
   const clock = [performance.now()];
   const lap = () => clock.push(performance.now());
   let seed = 300000 + rep * 5000;
-  for (const [learn, dream] of [[['hop', 'fight'], 'hop'], [['double'], 'double'], [['wall', 'hop'], 'wall'], [['bash', 'fight'], 'bash'], [['dash'], 'dash'], [['mix'], 'fight']] as [GateKind[], GateKind][]) {
+  if (trip) {
+    (['hop', 'double', 'wall', 'bash', 'dash'] as const).forEach((k, i) => {
+      trace.tries[k] = trip.tries[i];
+      trace.slips[k] = trip.slips[i];
+    });
+    trace.tries.fight = 80;
+    trace.slips.fight = trip.fight * 90 - 4.5;
+    Object.assign(trace, { moves: 2000, still: 280, jump: 360, dashable: 620, dash: 62 });
+    for (const [k, share] of [['double', 0.45], ['wall', 0.65], ['bash', 0.85], ['dash', 1]] as [GateKind, number][]) {
+      for (const q of ['hop', 'fight', 'double', 'wall', 'bash', 'dash'] as const) {
+        taught[q] = Math.round(SHOWN[q] * share);
+        if (q === k) break;
+      }
+      night(k);
+    }
+  } else if (!(name in JOURNEYS)) for (const [learn, dream] of [[['hop', 'fight'], 'hop'], [['double'], 'double'], [['wall', 'hop'], 'wall'], [['bash', 'fight'], 'bash'], [['dash'], 'dash'], [['mix'], 'fight']] as [GateKind[], GateKind][]) {
     for (const k of learn) {
       const n = typeof p.shows === 'number' ? p.shows : (p.shows[k] ?? 6);
       for (let i = 0; i < n / (k === 'hop' || k === 'fight' ? 2 : 1); i++) {
@@ -236,7 +270,7 @@ function one(name: string, rep: number) {
   if (process.env.KEEP) writeFileSync(`${process.env.KEEP}/${name}${rep}.f32`, Buffer.from(headOf(net).slice().buffer));
   console.log(JSON.stringify({
     name, rep,
-    player: { first: pc(own.ok / own.n), slip: GATE_KINDS.slice(0, 6).map((k) => Math.round(slipOf(trace, k) * 1000) / 10), miss: GATE_KINDS.slice(0, 6).map((k) => pc(missOf(trace, k))), still: pc(h.still), dash: pc(h.dash), jump: pc(h.jump), taught: GATE_KINDS.slice(0, 6).map((k) => taught[k]) },
+    player: { first: own.n ? pc(own.ok / own.n) : 0, slip: GATE_KINDS.slice(0, 6).map((k) => Math.round(slipOf(trace, k) * 1000) / 10), miss: GATE_KINDS.slice(0, 6).map((k) => pc(missOf(trace, k))), still: pc(h.still), dash: pc(h.dash), jump: pc(h.jump), taught: GATE_KINDS.slice(0, 6).map((k) => taught[k]) },
     cat: { all: Math.round(gates.reduce((a, b) => a + b) / 7), gates, exam: through / X, clean: clean / X, falls: falls / X, hurt: hurt / X, sec: steps / 10 / X, still: pc(still / steps), dash: pc(dash / steps), jump: pc(jump / steps), hit: hit / X },
   }));
 }
@@ -244,8 +278,10 @@ function one(name: string, rep: number) {
 const [, , mode, who, rep] = process.argv;
 if (mode === 'one') one(who, +(rep ?? 0));
 else {
-  const reps = +(mode ?? 3);
-  const jobs = Object.keys(PLAYERS).flatMap((n) => Array.from({ length: reps }, (_, r) => [n, String(r)]));
+  const road = mode === 'journeys',
+    reps = +((road ? who : mode) ?? 3),
+    names = Object.keys(road ? JOURNEYS : PLAYERS);
+  const jobs = names.flatMap((n) => Array.from({ length: reps }, (_, r) => [n, String(r)]));
   const rows: any[] = [];
   const self = fileURLToPath(import.meta.url);
   const next = async (): Promise<void> => {
@@ -265,7 +301,7 @@ else {
   await Promise.all(Array.from({ length: Math.max(1, Math.min(20, availableParallelism() - 4)) }, next));
   const avg = (r: any[], f: (x: any) => number) => r.reduce((a, x) => a + f(x), 0) / r.length;
   console.log('player      own 1st  slips% hop dbl wall bash dash fight -> hand misses%       still/dash/jump | cat unseen gates  exam clean falls hurt  sec  still/dash/jump');
-  for (const n of Object.keys(PLAYERS)) {
+  for (const n of names) {
     const r = rows.filter((x) => x.name === n);
     if (!r.length) continue;
     const f = (g: (x: any) => number, d = 0) => avg(r, g).toFixed(d);
@@ -273,5 +309,13 @@ else {
       n.padEnd(12), (f((x) => x.player.first) + '%').padStart(5), '     ', [0, 1, 2, 3, 4, 5].map((i) => f((x) => x.player.slip[i], 1).padStart(4)).join(' '), ' ->', [0, 1, 2, 3, 4, 5].map((i) => f((x) => x.player.miss[i]).padStart(3)).join(' '), '  ', `${f((x) => x.player.still)}/${f((x) => x.player.dash)}/${f((x) => x.player.jump)}`.padEnd(9), '|',
       (f((x) => x.cat.all) + '%').padStart(4), `(${Math.min(...r.map((x) => x.cat.all))}-${Math.max(...r.map((x) => x.cat.all))})`.padEnd(8), [0, 1, 2, 3, 4, 5, 6].map((i) => f((x) => x.cat.gates[i]).padStart(3)).join(' '), ' ', f((x) => x.cat.exam, 1), f((x) => x.cat.clean, 1), f((x) => x.cat.falls, 1).padStart(5), f((x) => x.cat.hurt, 1).padStart(5), f((x) => x.cat.sec).padStart(4), ` ${f((x) => x.cat.still)}/${f((x) => x.cat.dash)}/${f((x) => x.cat.jump)}`,
     );
+  }
+  if (road) {
+    const of = (n: string) => avg(rows.filter((x) => x.name === n), (x) => x.cat.clean);
+    const wide = of('steady') - of('clumsy'),
+      gain = of('clumsy') - of('untaught');
+    const good = wide >= 1 && gain >= 0.5;
+    console.log(`steady and clumsy hands are ${wide.toFixed(1)} gates apart, the clumsiest teaching is worth ${gain.toFixed(1)}: ${good ? 'the cat takes after its player' : 'TOO CLOSE'}`);
+    process.exitCode = good ? 0 : 1;
   }
 }

@@ -160,11 +160,14 @@ export function slipOf(t: Trace, k: GateKind): number {
   return k === 'mix' ? bad / n : (t.slips[k] + (25 * bad) / n) / (t.tries[k] + 25);
 }
 /**
- * How late the hand is in dreams, chosen so that the cat clears new gates about as often as the player does on the first try.
+ * How late the hand is in dreams, chosen so that a steadier hand raises a surer cat at every level, and even the least steady one
+ * raises a cat that does better than one nobody taught.
  * It has to be later than the count alone says, because a cat that learns from many ways averages single stumbles out.
- * Measured with `npm run check:players`. A gate is many leaps, so 5% is already clumsy.
+ * A real journey is less kind than practice gates: there a steady hand goes wrong in 1 or 2 leaps of 100, a usual one in 4,
+ * a clumsy one in 9, and one skill alone may be at 15. The curve has to stay on the rise over all of that. When it was full at
+ * 5%, nearly everybody raised the same clumsy cat. Measured with `npm run check:players` and `npm run check:players -- journeys 6`.
  */
-const LEAP_MISS = [[0.004, 0], [0.008, 0.14], [0.015, 0.38], [0.025, 0.52], [0.05, 0.66]] as const;
+const LEAP_MISS = [[0.003, 0], [0.012, 0.08], [0.025, 0.14], [0.05, 0.22], [0.08, 0.42], [0.12, 0.56], [0.2, 0.66]] as const;
 const FIGHT_MISS = [[0.24, 0], [0.31, 0.16], [0.36, 0.4], [0.44, 0.55], [0.56, 0.66]] as const;
 export const missOf = (t: Trace, k: GateKind) => curve(slipOf(t, k), k === 'fight' ? FIGHT_MISS : LEAP_MISS);
 const share = (n: number, all: number, usual: number) => (n + usual * 150) / (all + 150);
@@ -183,4 +186,15 @@ export function handOf(t: Trace): Hand {
       curve(h.jump, [[0.08, 2.4], [0.2, 1], [0.45, 0.6], [0.6, 0.45]]),
     ),
   };
+}
+
+/**
+ * What has been shown often is walked less late. Slow hands that keep showing raise a cat that outgrows them a little, and the
+ * distance between two players stays, because both are steadied by the same share. `ways` is how many ways of it are known.
+ */
+export function practised(h: Hand, ways: number): Hand {
+  const late = 1 - 0.5 * Math.min(1, ways / 14);
+  const miss = { ...h.miss };
+  for (const k of GATE_KINDS) miss[k] *= late;
+  return { miss, toll: h.toll };
 }
