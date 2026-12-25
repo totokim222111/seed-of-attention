@@ -195,6 +195,7 @@ export function handOf(t: Trace): Hand {
 export function practised(h: Hand, ways: number): Hand {
   const late = 1 - 0.5 * Math.min(1, ways / 14);
   const miss = { ...h.miss };
-  for (const k of GATE_KINDS) miss[k] *= late;
+  // A sword stays as late as the hand that swung it. A late blow can be swung again, so with less of it every cat would fight alike.
+  for (const k of GATE_KINDS) if (k !== 'fight') miss[k] *= late;
   return { miss, toll: h.toll };
 }

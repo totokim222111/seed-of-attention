@@ -3,18 +3,23 @@
  *   npm run check:cat [-- 24]      gates per kind (default 24)
  * It walks the same road as the game: demonstrations allow a number of searched lessons, five nights are slept, and then the
  * cat is measured on gates that were never used for a lesson. The last columns run the seven gates of the exam with retries.
+ * Before that it makes sure that running past foes is never handed to the cat as something to copy, and that fighting them is.
  */
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { promisify } from 'node:util';
 import { f16 } from '../src/ai/brain';
-import { actInput, HOLD } from '../src/ai/actions';
+import { actInput, HOLD, isHit, isJump } from '../src/ai/actions';
 import { waysFor } from '../src/ai/dreamer';
 import { Mind } from '../src/ai/mind';
 import { Net } from '../src/ai/net';
 import { attempt, School } from '../src/ai/school';
-import { GATE_KINDS, makeCourse, passed, type GateKind } from '../src/core/course';
+import { foeInSight, observe } from '../src/ai/obs';
+import { solve } from '../src/ai/search';
+import { Shown } from '../src/ai/shown';
+import { gateSim } from '../src/ai/teach';
+import { GATE_KINDS, headway, makeCourse, passed, type GateKind } from '../src/core/course';
 import type { Ability } from '../src/core/level';
 import { Rng } from '../src/core/math';
 import { newActor, noInput, Sim } from '../src/core/sim';
@@ -39,7 +44,7 @@ function raise(taught: number, rep: number): Net {
 }
 /**
  * One exam road by the rules of src/game/exam.ts, with nobody helping. The mist puts the cat back on firm ground, the third time
- * (or six seconds without a step forward) starts the gate over. A gate started over twelve times counts as not passed.
+ * (or six seconds without a step forward or a blow that lands) starts the gate over. A gate started over twelve times counts as not passed.
  */
 function exam(net: Net, seed: number) {
   const c = makeCourse(seed, GATE_KINDS, (i) => 0.32 + i * 0.075, 'spire', ALL);
@@ -64,7 +69,7 @@ function exam(net: Net, seed: number) {
       const m = new Mind(net);
       m.daring = Math.min(0.5, tried * 0.12);
       let slips = 0;
-      for (let still = 0, way = sim.way; still < 60 && slips < 3; ticks++) {
+      for (let still = 0, far = headway(sim); still < 60 && slips < 3; ticks++) {
         const held = m.held,
           act = m.think(sim, 0).act;
         for (let t = 0; t < HOLD; t++) {
@@ -82,8 +87,8 @@ function exam(net: Net, seed: number) {
           ok = true;
           break;
         }
-        if (sim.way > way) {
-          way = sim.way;
+        if (headway(sim) > far) {
+          far = headway(sim);
           still = 0;
         } else still++;
       }
@@ -111,8 +116,44 @@ function report(taught: number, rep: number) {
   return { taught, gates, exams: Array.from({ length: 5 }, (_, i) => exam(net, 410 + (rep * 5 + i) * 77)) };
 }
 
+/** Lessons handed over with a foe in sight, once running past the foes of a gate and once fighting them. */
+function watched(seed: number) {
+  const lessons = { past: 0, fought: 0, blows: 0 };
+  for (const way of ['past', 'fought'] as const) {
+    const { sim, last } = gateSim('fight', seed, 0.5, ALL);
+    sim.actors[0].hp = 9;
+    const root = sim.save(),
+      plan = way === 'past' ? Array.from({ length: 40 }, () => 1) : solve(sim, last).actions;
+    sim.load(root);
+    sim.fx = true;
+    const shown = new Shown((obs, act) => {
+      if (!foeInSight(obs)) return;
+      lessons[way]++;
+      if (isHit(act)) lessons.blows++;
+    });
+    let held = false;
+    for (const act of [...plan, ...Array.from({ length: 12 }, () => 0)]) {
+      const obs = observe(sim, 0, held);
+      for (let t = 0; t < HOLD; t++) {
+        sim.events.length = 0;
+        sim.step([actInput(act, t, held)]);
+        for (const e of sim.events) if (!e.who) shown.event(e.t);
+      }
+      shown.add(obs, act, 'fight');
+      held = isJump(act);
+    }
+  }
+  return lessons;
+}
+
 if (process.argv[3]) console.log(JSON.stringify(report(Number(process.argv[3]), Number(process.argv[4]))));
 else {
+  const seen = Array.from({ length: 12 }, (_, i) => watched(40 + i)).reduce((a, b) => ({ past: a.past + b.past, fought: a.fought + b.fought, blows: a.blows + b.blows }));
+  console.log(`With a foe in sight: ${seen.past} lessons from running past twelve fights, ${seen.fought} from fighting them (${seen.blows} blows).`);
+  if (seen.past > 0 || seen.blows < 12) {
+    console.log('The cat would copy the wrong thing.');
+    process.exitCode = 1;
+  }
   // Lessons are drawn at random, so a single cat says little. Every row is the mean of several.
   const jobs = SHOWN.flatMap((t) => Array.from({ length: CATS }, (_, r) => [t, r]));
   const got: ReturnType<typeof report>[] = [];

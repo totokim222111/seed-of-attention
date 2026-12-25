@@ -23,7 +23,7 @@ import { observe } from '../src/ai/obs';
 import { attempt, School } from '../src/ai/school';
 import { solve } from '../src/ai/search';
 import { gateSim } from '../src/ai/teach';
-import { GATE_KINDS, makeCourse, passed, type GateKind } from '../src/core/course';
+import { GATE_KINDS, headway, makeCourse, passed, type GateKind } from '../src/core/course';
 import type { Ability } from '../src/core/level';
 import { Rng } from '../src/core/math';
 import { newActor, noInput, Sim } from '../src/core/sim';
@@ -224,7 +224,7 @@ function one(name: string, rep: number) {
         m.rng = new Rng(at + tried * 31 + rep);
         m.daring = Math.min(0.5, tried * 0.12);
         let slips = 0;
-        for (let idle = 0, way = sim.way; idle < 60 && slips < 3; ) {
+        for (let idle = 0, far = headway(sim); idle < 60 && slips < 3; ) {
           const h = m.held,
             act = m.think(sim, 0).act;
           steps++;
@@ -247,8 +247,8 @@ function one(name: string, rep: number) {
             ok = true;
             break;
           }
-          if (sim.way > way) {
-            way = sim.way;
+          if (headway(sim) > far) {
+            far = headway(sim);
             idle = 0;
           } else idle++;
         }

@@ -2,6 +2,7 @@ import { Graphics } from 'pixi.js';
 import { actInput, HOLD } from '../ai/actions';
 import { Mind, type Thought } from '../ai/mind';
 import type { Net } from '../ai/net';
+import { headway } from '../core/course';
 import type { Inp, Sim } from '../core/sim';
 import type { Stage } from '../view/stage';
 
@@ -12,8 +13,9 @@ export class Pilot {
   private tick = 0;
   private held = false;
   private act = 0;
+  /** Seconds without getting any further. */
   still = 0;
-  private way = 0;
+  private far = 0;
   private bx = 0;
   private by = 0;
   ms = 0;
@@ -31,7 +33,7 @@ export class Pilot {
     this.mind.reset();
     this.tick = 0;
     this.still = 0;
-    this.way = sim.way;
+    this.far = headway(sim);
     this.thought = null;
   }
   drive(sim: Sim, goal: { x: number; y: number } | null = null): Inp {
@@ -45,10 +47,11 @@ export class Pilot {
       this.onAct?.(this.act);
       this.bx = a.x;
       this.by = a.y;
-      if (sim.way > this.way) {
-        this.way = sim.way;
-        this.still = 0;
-      } else this.still += HOLD / 120;
+      const far = headway(sim);
+      if (far > this.far) this.still = 0;
+      else this.still += HOLD / 120;
+      // A gate begun again starts from its own beginning.
+      this.far = far;
     }
     const i = actInput(this.act, this.tick, this.held);
     this.tick = (this.tick + 1) % HOLD;

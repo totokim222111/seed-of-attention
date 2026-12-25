@@ -4,6 +4,7 @@ import type { Level } from '../core/level';
 import { Watch } from '../ai/hand';
 import { HOLD, isJump, readAction } from '../ai/actions';
 import { observe } from '../ai/obs';
+import { Shown } from '../ai/shown';
 import { REGIONS, regionById } from '../data/regions';
 import { newActor, noInput, Sim, type Ev, type Inp } from '../core/sim';
 import { PATTERN_NAME, type Boss } from '../core/boss';
@@ -44,7 +45,7 @@ export class Journey implements Scene {
   private win: Inp[] = [];
   private winObs: Float32Array | null = null;
   private held = false;
-  private pending: { obs: Float32Array; act: number; kind: GateKind; age: number }[] = [];
+  private readonly shown = new Shown((obs, act, kind) => this.hooks.demo(obs, act, kind));
   private readonly watch: Watch;
   private skillNow: GateKind = 'hop';
   private skillT = 0;
@@ -182,7 +183,7 @@ export class Journey implements Scene {
     this.hold = -1;
     this.home = null;
     this.near = L.shrines.some((s) => s.id === at) ? at : '';
-    this.pending = [];
+    this.shown.drop();
     this.win = [];
     this.winObs = null;
     return sim;
@@ -294,17 +295,11 @@ export class Journey implements Scene {
     sim.step([i]);
     if (this.win.length >= HOLD && a.bashT < 0 && this.winObs) {
       const act = readAction(this.win);
-      this.pending.push({ obs: this.winObs, act, kind: this.skillNow, age: 0 });
+      this.shown.add(this.winObs, act, this.skillNow);
       this.watch.move(act, sim);
       this.held = isJump(act);
       this.win = [];
       this.winObs = null;
-      for (const q of this.pending) q.age++;
-      // Moments that led into pain are never handed over as lessons, so memories wait a second before they count.
-      while (this.pending.length && this.pending[0].age > 11) {
-        const q = this.pending.shift()!;
-        if (q.act !== 0) this.hooks.demo(q.obs, q.act, q.kind);
-      }
     }
   }
 
@@ -313,6 +308,7 @@ export class Journey implements Scene {
     if (e.who) return;
     this.count[e.t] = (this.count[e.t] ?? 0) + 1;
     this.watch.event(e, sim);
+    this.shown.event(e.t);
     const k = KIND[e.t];
     if (k) {
       save.taught[k]++;
@@ -320,10 +316,6 @@ export class Journey implements Scene {
       this.skillT = sim.time;
     } else if (sim.time - this.skillT > 1.2) this.skillNow = 'hop';
     switch (e.t) {
-      case 'hurt':
-      case 'fallen':
-        this.pending = [];
-        break;
       case 'dead':
         this.deadT = 0;
         save.deaths++;

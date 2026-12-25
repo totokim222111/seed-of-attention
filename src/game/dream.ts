@@ -4,7 +4,7 @@ import type { Dreamer, Night } from '../ai/dreamer';
 import { Mind } from '../ai/mind';
 import { Net } from '../ai/net';
 import { headOf } from '../ai/learn';
-import { GATE_NAME, makeCourse, type GateKind } from '../core/course';
+import { GATE_NAME, headway, makeCourse, type GateKind } from '../core/course';
 import type { Ability, Biome } from '../core/level';
 import { Rng } from '../core/math';
 import { DT, newActor, noInput, Sim } from '../core/sim';
@@ -14,7 +14,7 @@ import { Hud } from './hud';
 const ALL: Ability[] = ['double', 'wall', 'bash', 'dash'];
 const SIX = 6;
 interface Ghost {
-  sim: Sim; mind: Mind; wait: number; tick: number; act: number; held: boolean; done: 0 | 1 | -1; still: number; way: number;
+  sim: Sim; mind: Mind; wait: number; tick: number; act: number; held: boolean; done: 0 | 1 | -1; still: number; far: number;
 }
 const COUNT = ['여섯 중 아무도 못 건넜다', '여섯 중 하나가 건넜다', '여섯 중 둘이 건넜다', '여섯 중 셋이 건넜다', '여섯 중 넷이 건넜다', '여섯 중 다섯이 건넜다', '여섯이 모두 건넜다'];
 /** Subject and object particles depend on the last syllable. */
@@ -109,7 +109,7 @@ export class Dream implements Scene {
       sim.fx = true;
       const mind = new Mind(net);
       mind.rng = new Rng(40 + i);
-      return { sim, mind, wait: i * 0.32, tick: 0, act: 0, held: false, done: 0, still: 0, way: 0 };
+      return { sim, mind, wait: i * 0.32, tick: 0, act: 0, held: false, done: 0, still: 0, far: headway(sim) };
     });
     [...this.marks.children].forEach((m) => (m.className = ''));
   }
@@ -133,8 +133,9 @@ export class Dream implements Scene {
     if (q.tick === 0) {
       q.held = q.mind.held;
       q.act = q.mind.think(q.sim, 0).act;
-      if (q.sim.way > q.way) {
-        q.way = q.sim.way;
+      const far = headway(q.sim);
+      if (far > q.far) {
+        q.far = far;
         q.still = 0;
       } else q.still++;
     }
